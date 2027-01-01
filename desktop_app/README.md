@@ -1,4 +1,6 @@
-# AI Trading Desk — Desktop Workstation
+# AI Trading Terminal — Desktop Workstation
+
+**Current desktop release: 0.3.0**
 
 A PySide6 desktop research application integrated with this repository's market-data provider, analysis engine, confluence scoring, risk metadata and backtesting engine.
 

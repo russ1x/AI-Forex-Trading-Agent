@@ -1,6 +1,6 @@
 ; Optional Inno Setup installer. Run after desktop_app/build_windows.bat.
 #define MyAppName "AI Trading Desk"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "AI Trading Desk"
 #define MyAppExeName "AITradingDesk.exe"
 

@@ -201,7 +201,7 @@ class MetricCard(QFrame):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle("AI Trading Desk"); self.resize(1500,930); self.setMinimumSize(1120,720)
+        super().__init__(); self.setWindowTitle("AI Trading Terminal"); self.resize(1440,900); self.setMinimumSize(1080,680)
         self.store=Store(); self.profile=self.load_profile()
         self.watchlist=self.store.get_setting("watchlist",DEFAULT_WATCHLIST)
         if not isinstance(self.watchlist,list): self.watchlist=list(DEFAULT_WATCHLIST)
@@ -250,11 +250,11 @@ class MainWindow(QMainWindow):
 
     def build_ui(self):
         root=QWidget(); outer=QHBoxLayout(root); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
-        side=QFrame(); side.setObjectName("Sidebar"); side.setFixedWidth(225); sv=QVBoxLayout(side); sv.setContentsMargins(15,23,15,15)
-        brand=QLabel("◈  AI TRADING DESK"); brand.setObjectName("Brand"); sv.addWidget(brand)
-        tag=QLabel("MULTI-MARKET RESEARCH"); tag.setObjectName("Muted"); tag.setStyleSheet("font-size:9px"); sv.addWidget(tag); sv.addSpacing(24)
+        side=QFrame(); side.setObjectName("Sidebar"); side.setFixedWidth(210); sv=QVBoxLayout(side); sv.setContentsMargins(15,23,15,15)
+        brand=QLabel("◈  AI TRADING"); brand.setObjectName("Brand"); sv.addWidget(brand)
+        tag=QLabel("MARKETS  /  RISK  /  EXECUTION"); tag.setObjectName("Muted"); tag.setStyleSheet("font-size:9px"); sv.addWidget(tag); sv.addSpacing(24)
         self.stack=QStackedWidget(); self.nav=[]
-        for label,i in [("Overview",0),("Markets & watchlist",1),("Open positions",2),("Prop challenge",3),("Trade journal",4),("Backtesting",5),("Settings & data",6)]:
+        for label,i in [("⌂   Dashboard",0),("◫   Markets",1),("▤   Positions",2),("◎   Prop challenge",3),("≡   Journal",4),("◴   Backtesting",5),("⚙   Connections",6)]:
             b=QPushButton(label); b.setObjectName("Nav"); b.setCheckable(True); b.clicked.connect(lambda checked=False,n=i:self.navigate(n))
             self.nav.append(b); sv.addWidget(b)
         sv.addStretch()
@@ -614,7 +614,7 @@ class MainWindow(QMainWindow):
         event.accept()
 
     def navigate(self,i):
-        self.stack.setCurrentIndex(i); names=["Overview","Markets & watchlist","Open positions","Prop challenge","Trade journal","Backtesting","Settings & data"]
+        self.stack.setCurrentIndex(i); names=["Dashboard","Markets","Positions","Prop challenge","Journal","Backtesting","Connections"]
         self.page_title.setText(names[i])
         for j,b in enumerate(self.nav):b.setChecked(i==j)
         if i==0:self.refresh_overview()
