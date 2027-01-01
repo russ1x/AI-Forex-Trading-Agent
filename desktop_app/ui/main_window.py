@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 import csv
 import sys
 import math
-from PySide6.QtCore import Qt,QThread,Signal,QEasingCurve,QPropertyAnimation
+from PySide6.QtCore import Qt,QThread,Signal,QEasingCurve,QPropertyAnimation,QAbstractAnimation
 from PySide6.QtGui import QColor,QFont
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,
  QStackedWidget,QComboBox,QDoubleSpinBox,QSpinBox,QLineEdit,QTableWidget,QTableWidgetItem,QMessageBox,QDialog,QDialogButtonBox,
@@ -364,7 +364,7 @@ class MainWindow(QMainWindow):
         self.page_title=QLabel("Overview"); self.page_title.setObjectName("PageTitle"); head.addWidget(self.page_title); head.addStretch()
         self.connection_badge=QLabel("●  PAPER · LOCAL"); self.connection_badge.setStyleSheet("color:#77dcb4;background:#10251f;padding:8px 12px;border-radius:8px;font-size:10px;font-weight:800"); head.addWidget(self.connection_badge)
         self.mt5_equity_label=QLabel(""); self.mt5_equity_label.setObjectName("Muted"); head.addWidget(self.mt5_equity_label)
-        self.header_clock=QLabel("LIVE FEED OFF"); self.header_clock.setObjectName("Muted"); head.addWidget(self.header_clock); cv.addLayout(head)
+        self.header_clock=QLabel("LIVE FEED OFF"); self.header_clock.setObjectName("Muted"); head.addWidget(self.header_clock); cv.addWidget(topbar)
         self.pages=[self.make_overview(),self.make_markets(),self.make_positions(),self.make_challenge(),self.make_journal(),self.make_backtesting(),self.make_settings()]
         self.page_containers=[]
         for page in self.pages:
@@ -747,7 +747,7 @@ class MainWindow(QMainWindow):
     def navigate(self,i):
         if not 0 <= i < self.stack.count():
             return
-        if self.page_animation and self.page_animation.state()==QPropertyAnimation.State.Running:
+        if self.page_animation and self.page_animation.state()==QAbstractAnimation.State.Running:
             self.page_animation.stop()
         if self.page_animated_widget is not None:
             self.page_animated_widget.setGraphicsEffect(None)
