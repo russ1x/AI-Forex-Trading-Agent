@@ -105,7 +105,7 @@ class MainWindow(QMainWindow):
         self.store=Store(); self.profile=self.load_profile()
         self.watchlist=self.store.get_setting("watchlist",DEFAULT_WATCHLIST)
         if not isinstance(self.watchlist,list): self.watchlist=list(DEFAULT_WATCHLIST)
-        self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None
+        self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None; self.bt_worker=None
         self.initialize_day(); self.build_ui(); self.refresh_all()
 
     def load_profile(self):
@@ -348,7 +348,7 @@ class MainWindow(QMainWindow):
             vals=[t["direction"],f'{t["entry_price"]:.6f}',f'{t["exit_price"]:.6f}',f'{t["units"]:.4f}',
                 f'USD {t["net_pnl"]:+,.2f}',t["exit_reason"]]
             for j,x in enumerate(vals):self.bt_table.setItem(i,j,QTableWidgetItem(str(x)))
-        self.bt_status.setText(f'{config if False else ""}Backtest complete · {result["bars"]} bars · start USD {result["starting_cash"]:,.2f} · end USD {result["ending_equity"]:,.2f}. {result["note"]}')
+        self.bt_status.setText(f'Backtest complete · {result["bars"]} bars · start USD {result["starting_cash"]:,.2f} · end USD {result["ending_equity"]:,.2f}. {result["note"]}')
 
     def fetch_selected(self):
         if self.worker and self.worker.isRunning():return

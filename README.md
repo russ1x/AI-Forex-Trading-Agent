@@ -17,6 +17,21 @@ A free-first research and **paper-trading-only** Python project for scanning For
 - A basic next-bar backtest harness and unit tests for core calculations and paper-ledger behaviour.
 - Explicit unavailable-status interfaces for macro fundamentals and real order-flow data; missing data is not fabricated.
 
+## Desktop workstation
+
+The `desktop-mvp` branch also includes a PySide6 desktop application with a dark multi-page workspace, candlestick chart, watchlist, existing analysis-engine integration, prop-style risk dashboard, paper positions, trade journal and an EMA crossover backtest screen.
+
+On Windows, from the repository root:
+
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\activate
+pip install -r desktop_app/requirements.txt
+python -m desktop_app.app
+```
+
+See [desktop_app/README.md](desktop_app/README.md) for setup and packaging notes. The desktop app remains paper-only, uses Yahoo Finance data on request, and keeps the existing fail-closed news gate.
+
 ## Important data limitations
 
 - Yahoo data may be delayed, incomplete, rate-limited or revised. It is not a guaranteed real-time execution feed.
