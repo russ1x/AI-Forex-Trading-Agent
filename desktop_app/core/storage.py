@@ -76,7 +76,7 @@ class Store:
                        (datetime.now(timezone.utc).isoformat(),exit_price,exit_price,pnl,rate,trade_id))
             return float(pnl)
 
-    def mark_symbol(self,symbol,last_price,low=None,high=None,quote_to_account_rate=None,open_price=None):
+    def mark_symbol(self,symbol,last_price,low=None,high=None,quote_to_account_rate=None,open_price=None,bar_time=None):
         if not math.isfinite(float(last_price)) or last_price<=0: raise ValueError("Mark price must be finite and positive.")
         for value in (low,high):
             if value is not None and (not math.isfinite(float(value)) or value<=0):
@@ -92,13 +92,30 @@ class Store:
                 raise ValueError("Candle open must be inside the low/high range.")
         if quote_to_account_rate is not None and (not math.isfinite(float(quote_to_account_rate)) or float(quote_to_account_rate)<=0):
             raise ValueError("Quote-to-account conversion rate must be finite and positive.")
+        parsed_bar_time=None
+        if bar_time is not None:
+            try:
+                parsed_bar_time=datetime.fromisoformat(str(bar_time).replace("Z","+00:00"))
+                if parsed_bar_time.tzinfo is None: parsed_bar_time=parsed_bar_time.replace(tzinfo=timezone.utc)
+                else: parsed_bar_time=parsed_bar_time.astimezone(timezone.utc)
+            except (TypeError,ValueError) as exc:
+                raise ValueError("Candle timestamp must be a valid ISO date/time.") from exc
         closed=[]
         with self.connect() as db:
             rows=db.execute("SELECT * FROM trades WHERE symbol=? AND status='OPEN'",(symbol,)).fetchall()
             for row in rows:
                 side=row["side"]
-                stop_hit=(low is not None and low<=row["stop"]) if side=="BUY" else (high is not None and high>=row["stop"])
-                target_hit=(high is not None and high>=row["target"]) if side=="BUY" else (low is not None and low<=row["target"])
+                candle_after_entry=True
+                if parsed_bar_time is not None:
+                    entry_stamp=datetime.fromisoformat(str(row["created_at"]).replace("Z","+00:00"))
+                    if entry_stamp.tzinfo is None: entry_stamp=entry_stamp.replace(tzinfo=timezone.utc)
+                    else: entry_stamp=entry_stamp.astimezone(timezone.utc)
+                    # Ignore earlier parts of a candle that was already in progress when the trade was opened.
+                    candle_after_entry=parsed_bar_time>entry_stamp
+                range_low=low if candle_after_entry else None
+                range_high=high if candle_after_entry else None
+                stop_hit=(range_low is not None and range_low<=row["stop"]) if side=="BUY" else (range_high is not None and range_high>=row["stop"])
+                target_hit=(range_high is not None and range_high>=row["target"]) if side=="BUY" else (range_low is not None and range_low<=row["target"])
                 # Conservative candle simulation: stop wins if both levels trade.
                 # A gap through a stop fills at the candle open, not the stale stop price.
                 exit_price=None

@@ -459,7 +459,7 @@ class MainWindow(QMainWindow):
         self.news.setText("NEWS GATE: "+result["news"])
         rate=self.quote_rate(result["symbol"],a["price"])
         closed=self.store.mark_symbol(result["symbol"],bars[-1]["close"],bars[-1]["low"],bars[-1]["high"],
-                                      quote_to_account_rate=rate,open_price=bars[-1]["open"])
+                                      quote_to_account_rate=rate,open_price=bars[-1]["open"],bar_time=bars[-1]["time"])
         self.data_status.setText(f"{result['symbol']} · {result['timeframe']} · {result['timestamp']} · {len(frame)} candles · Yahoo feed may be delayed")
         if closed:self.data_status.setText(self.data_status.text()+f" · {len(closed)} paper position(s) closed by stop/target")
         self.update_order_levels()
@@ -653,7 +653,8 @@ class MainWindow(QMainWindow):
             bar=bars[-1]; price=float(bar["close"])
             try:
                 events=self.store.mark_symbol(result["symbol"],price,float(bar["low"]),float(bar["high"]),
-                    quote_to_account_rate=self.quote_rate(result["symbol"],price),open_price=float(bar["open"]))
+                    quote_to_account_rate=self.quote_rate(result["symbol"],price),open_price=float(bar["open"]),
+                    bar_time=bar["time"])
                 updated+=1
                 closed.extend((result["symbol"],event) for event in events)
             except (TypeError,ValueError) as exc:
@@ -667,7 +668,7 @@ class MainWindow(QMainWindow):
         self.footer.setText(" · ".join(details))
         if closed:
             QMessageBox.information(self,"Paper protection triggered",
-                "\\n".join(f"{symbol} · position #{event['id']} · {event['reason']} · P/L USD {event['pnl']:+,.2f}"
+                "\n".join(f"{symbol} · position #{event['id']} · {event['reason']} · P/L USD {event['pnl']:+,.2f}"
                              for symbol,event in closed))
 
     def refresh_positions(self):

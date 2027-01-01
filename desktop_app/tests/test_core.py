@@ -175,3 +175,15 @@ def test_stop_gap_fills_at_worse_open():
         assert closed[0]["id"]==tid
         assert closed[0]["exit"]==pytest.approx(1.085)
         assert closed[0]["pnl"]==pytest.approx(-15)
+
+
+def test_open_position_ignores_candle_that_started_before_entry():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"entry-candle.db")
+        tid=s.open_trade("EURUSD=X","BUY",1000,1.1,1.09,1.12)
+        with s.connect() as db:
+            db.execute("UPDATE trades SET created_at='2027-01-02 12:10:00' WHERE id=?",(tid,))
+        events=s.mark_symbol("EURUSD=X",1.095,1.08,1.105,open_price=1.1,
+                             bar_time="2027-01-02T12:00:00+00:00")
+        assert events==[]
+        assert s.list_trades("OPEN")[0]["id"]==tid
