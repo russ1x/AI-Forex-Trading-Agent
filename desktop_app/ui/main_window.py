@@ -208,7 +208,7 @@ class MainWindow(QMainWindow):
         self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None; self.bt_worker=None; self.scan_worker=None; self.position_worker=None
         self.mt5_worker=None; self.mt5_account=None; self.mt5_quotes={}; self.mt5_market_data={}
         self.mt5_credentials=None; self.mt5_symbol_map={}
-        self.initialize_day(); self.build_ui(); self.refresh_all()
+        self.initialize_day(); self.build_ui(); self.refresh_all(); self.refresh_challenge()
 
     def load_profile(self):
         try:
@@ -438,7 +438,7 @@ class MainWindow(QMainWindow):
         form=QFormLayout()
         self.mt5_account_type=QComboBox(); self.mt5_account_type.addItems(["Broker account","Prop-firm account","Demo account"])
         self.mt5_login=QLineEdit(); self.mt5_login.setPlaceholderText("MT5 account number")
-        self.mt5_password=QLineEdit(); self.mt5_password.setEchoMode(QLineEdit.EchoMode.Password); self.mt5_password.setPlaceholderText("Trading password")
+        self.mt5_password=QLineEdit(); self.mt5_password.setEchoMode(QLineEdit.EchoMode.Password); self.mt5_password.setPlaceholderText("Trading or investor password")
         self.mt5_server=QLineEdit(); self.mt5_server.setPlaceholderText("Exact server name shown in MT5")
         self.mt5_path=QLineEdit(); self.mt5_path.setPlaceholderText("Optional terminal64.exe path")
         self.mt5_symbols=QLineEdit()
@@ -554,8 +554,20 @@ class MainWindow(QMainWindow):
         q=self.mt5_quotes.get(symbol)
         if q:self.live_quote_label.setText(f"● {symbol}  {q['bid']:.5f} / {q['ask']:.5f}")
 
+    def track_mt5_account_baseline(self,account):
+        login=str(account["login"])
+        key="mt5_profile_"+login+"_"+account["server"].replace(" ","_")
+        today_key=datetime.now(ZoneInfo(self.profile.reset_timezone)).date().isoformat()
+        if self.store.get_setting(key+"_date")!=today_key:
+            self.store.set_setting(key+"_date",today_key)
+            self.store.set_setting(key+"_day_start",account["equity"])
+        old_peak=self.store.get_setting(key+"_peak")
+        if old_peak is None or account["equity"]>float(old_peak):
+            self.store.set_setting(key+"_peak",account["equity"])
+
     def mt5_account_received(self,account):
         self.mt5_account=account
+        self.track_mt5_account_baseline(account)
         self.connection_badge.setText(f"●  MT5 · {account['mode']}")
         self.mt5_equity_label.setText(f"{account['currency']} {account['equity']:,.2f} equity")
         if self.stack.currentIndex() in (2,6):self.render_mt5_account()
@@ -708,7 +720,8 @@ class MainWindow(QMainWindow):
         rate=self.quote_rate(result["symbol"],a["price"])
         closed=self.store.mark_symbol(result["symbol"],bars[-1]["close"],bars[-1]["low"],bars[-1]["high"],
                                       quote_to_account_rate=rate,open_price=bars[-1]["open"],bar_time=bars[-1]["time"])
-        self.data_status.setText(f"{result['symbol']} · {result['timeframe']} · {result['timestamp']} · {len(frame)} candles · Yahoo feed may be delayed")
+        source_note="MT5 terminal live feed" if self.data_source.currentText()=="MT5 · live" else "Yahoo feed may be delayed"
+        self.data_status.setText(f"{result['symbol']} · {result['timeframe']} · {result['timestamp']} · {len(frame)} candles · {source_note}")
         if closed:self.data_status.setText(self.data_status.text()+f" · {len(closed)} paper position(s) closed by stop/target")
         self.update_order_levels()
         self.footer.setText("Analysis complete · no live order route exists · confluence points are not probability.")
