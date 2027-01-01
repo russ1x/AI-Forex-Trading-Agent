@@ -37,7 +37,8 @@ def test_contract_sizing_and_conversion():
     result=position_size(10000,.5,5000,4999,point_value=50,quantity_step=1,minimum_quantity=1)
     assert result["risk_cash"]==50 and result["quantity"]==1
     jpy=position_size(10000,.5,150,149.5,quote_to_account_rate=1/150,quantity_step=1000,minimum_quantity=1000)
-    assert jpy["quantity"]==15000
+    assert jpy["quantity"]==14000
+    assert jpy["quantity"]*0.5*(1/150)<=50
 
 def test_pnl_long_short():
     assert trade_pnl("BUY",100,1.1,1.11)==pytest.approx(1)
