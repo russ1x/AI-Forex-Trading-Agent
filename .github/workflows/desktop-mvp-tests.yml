@@ -56,3 +56,28 @@ jobs:
           path: dist/AITradingDesk/
           if-no-files-found: error
           retention-days: 90
+
+      - name: Install Inno Setup
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build Windows installer
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\\ISCC.exe"
+          if (!(Test-Path $compiler)) { throw "Inno Setup compiler not found at $compiler" }
+          & $compiler desktop_app\\installer.iss
+          if (!(Test-Path "installer_output/AITradingDesk-Setup-0.2.0.exe")) {
+            throw "Inno Setup did not create the installer executable"
+          }
+
+      - name: Upload Windows installer
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: AITradingDesk-Windows-Installer
+          path: installer_output/AITradingDesk-Setup-0.2.0.exe
+          if-no-files-found: error
+          retention-days: 90

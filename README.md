@@ -18,7 +18,7 @@ python -m pip install -r requirements.txt -r desktop_app/requirements.txt
 python -m desktop_app.app
 ```
 
-A portable Windows build is produced by the [GitHub Actions workflow](https://github.com/russ1x/AI-Forex-Trading-Agent/actions/workflows/desktop-mvp-tests.yml). Open the latest successful run on `desktop-mvp` and download the `AITradingDesk-Windows-Portable` artifact. CI artifacts expire after a limited retention period; they are not permanent releases. For a local build or optional installer, see [desktop_app/README.md](desktop_app/README.md).
+A portable Windows build is produced by the [GitHub Actions workflow](https://github.com/russ1x/AI-Forex-Trading-Agent/actions/workflows/desktop-mvp-tests.yml). Open the latest successful run on `desktop-mvp` and download either `AITradingDesk-Windows-Installer` (the install wizard) or `AITradingDesk-Windows-Portable` (the application folder). CI artifacts expire after a limited retention period; they are not permanent releases. For a local build or optional installer, see [desktop_app/README.md](desktop_app/README.md).
 
 The desktop application is paper-only. It uses Yahoo Finance OHLCV on request, and its prop-style settings are configurable simulations rather than certified copies of any firm's rules. Live broker execution is not implemented or enabled.
 
