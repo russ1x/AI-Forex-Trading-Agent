@@ -13,26 +13,40 @@ from desktop_app.core.market_data import fetch_market_data,fetch_frame
 from desktop_app.core.risk import RiskProfile,evaluate_account,position_size
 from desktop_app.core.storage import Store
 from desktop_app.ui.chart import CandleChart,EquityCurve
+from desktop_app.ui.mt5_worker import MT5StreamWorker
 
 STYLE = """
-QWidget{background:#0a1020;color:#e8edf7;font-family:'Segoe UI';font-size:13px}
-QFrame#Sidebar{background:#0d1629;border-right:1px solid #1d2a43}
-QLabel#Brand{color:white;font-size:18px;font-weight:750}
-QLabel#Muted{color:#8290a9}
-QLabel#PageTitle{color:white;font-size:25px;font-weight:700}
-QLabel#MetricValue{color:white;font-size:22px;font-weight:700}
-QLabel#MetricTitle{color:#8e9bb2;font-size:11px;font-weight:600}
-QFrame#Panel{background:#101a2e;border:1px solid #22304a;border-radius:12px}
-QPushButton{background:#192640;border:1px solid #2a3b5b;border-radius:8px;padding:9px 13px;color:#e8edf7}
-QPushButton:hover{background:#253756}
-QPushButton#Primary{background:#3c6df4;border-color:#3c6df4;color:white;font-weight:650}
-QPushButton#Nav{text-align:left;background:transparent;border:0;padding:12px 14px;color:#9aa8bf}
-QPushButton#Nav:checked{background:#1b2b48;color:white;border-left:3px solid #608aff}
-QLineEdit,QComboBox,QDoubleSpinBox,QSpinBox,QListWidget{background:#0b1426;border:1px solid #293954;border-radius:7px;padding:7px}
-QTableWidget{background:#0c1527;alternate-background-color:#101d33;border:1px solid #22304a;gridline-color:#1f2d45}
-QHeaderView::section{background:#17243b;color:#9eabc0;padding:8px;border:0}
-QProgressBar{background:#0b1426;border:0;border-radius:4px;height:8px;text-align:center}
-QProgressBar::chunk{background:#4d7cff;border-radius:4px}
+QWidget{background:#0b0f14;color:#e7edf5;font-family:'Inter','Segoe UI';font-size:12px;selection-background-color:#244a78;selection-color:#ffffff}
+QMainWindow{background:#0b0f14}
+QFrame#Sidebar{background:#0d131b;border-right:1px solid #1c2733}
+QLabel#Brand{color:#f4f7fb;font-size:17px;font-weight:800;letter-spacing:1px}
+QLabel#Muted{color:#8190a2}
+QLabel#PageTitle{color:#f5f7fa;font-size:24px;font-weight:750}
+QLabel#MetricValue{color:#f5f7fa;font-size:23px;font-weight:750}
+QLabel#MetricTitle{color:#8493a5;font-size:10px;font-weight:700;letter-spacing:1px}
+QFrame#Panel{background:#111923;border:1px solid #202c39;border-radius:13px}
+QPushButton{background:#17212d;border:1px solid #2a3949;border-radius:7px;padding:9px 13px;color:#dce5ee;font-weight:600}
+QPushButton:hover{background:#202e3d;border-color:#3c5268}
+QPushButton:pressed{background:#26384a}
+QPushButton:disabled{color:#526071;background:#151c25;border-color:#202a35}
+QPushButton#Primary{background:#2767e8;border-color:#2767e8;color:white;font-weight:750}
+QPushButton#Primary:hover{background:#3779fa;border-color:#3779fa}
+QPushButton#Nav{text-align:left;background:transparent;border:0;border-radius:8px;padding:12px 13px;color:#91a0b2;font-weight:650}
+QPushButton#Nav:hover{background:#151f2a;color:#e7edf5}
+QPushButton#Nav:checked{background:#17283b;color:#ffffff;border-left:3px solid #4a8dff}
+QLineEdit,QComboBox,QDoubleSpinBox,QSpinBox,QListWidget{background:#0c131b;border:1px solid #263443;border-radius:7px;padding:8px;color:#e6edf5;selection-background-color:#2767e8}
+QLineEdit:focus,QComboBox:focus,QDoubleSpinBox:focus,QSpinBox:focus{border:1px solid #4a8dff}
+QComboBox QAbstractItemView{background:#111923;color:#e6edf5;selection-background-color:#2767e8;border:1px solid #2b3b4d}
+QTableWidget{background:#0d141c;alternate-background-color:#111b26;border:1px solid #202c39;gridline-color:#1d2935;border-radius:8px;color:#dbe4ed}
+QTableWidget::item{padding:6px;border-bottom:1px solid #1a2631}
+QTableWidget::item:selected{background:#1b3552;color:#ffffff}
+QHeaderView::section{background:#151f2a;color:#93a3b5;padding:10px 8px;border:0;border-bottom:1px solid #283646;font-size:10px;font-weight:750}
+QProgressBar{background:#0c131b;border:0;border-radius:4px;height:8px;text-align:center;color:transparent}
+QProgressBar::chunk{background:#4384f5;border-radius:4px}
+QToolTip{background:#172331;color:#f0f5fa;border:1px solid #34485c;padding:5px}
+QScrollBar:vertical{background:#0b0f14;width:9px;margin:0}
+QScrollBar::handle:vertical{background:#29394a;min-height:25px;border-radius:4px}
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
 """
 
 DEFAULT_WATCHLIST=["EURUSD=X","GBPUSD=X","JPY=X","GC=F","CL=F","ES=F","NQ=F","BTC-USD","ETH-USD","SOL-USD"]
@@ -41,8 +55,8 @@ LABELS={"EURUSD=X":"EUR/USD","GBPUSD=X":"GBP/USD","JPY=X":"USD/JPY","GC=F":"Gold
 
 class MarketWorker(QThread):
     completed=Signal(object,object)
-    def __init__(self,symbol,timeframe):
-        super().__init__(); self.symbol=symbol; self.timeframe=timeframe
+    def __init__(self,symbol,timeframe,market_payload=None):
+        super().__init__(); self.symbol=symbol; self.timeframe=timeframe; self.market_payload=market_payload
     def run(self):
         try:
             from analysis.engine import analyze_market
@@ -50,7 +64,7 @@ class MarketWorker(QThread):
             from news.provider import NewsProvider
             from news.filter import news_allows_trade
             from config import settings
-            snap=fetch_market_data(self.symbol,self.timeframe)
+            snap=self.market_payload if self.market_payload is not None else fetch_market_data(self.symbol,self.timeframe)
             analysis=analyze_market(snap["frame"]); setup=score_setup(analysis)
             bias=setup["direction"]; action=bias; reasons=list(setup["reasons"]); mtf="Not required"
             if bias in {"LONG","SHORT"} and settings.REQUIRE_MULTI_TIMEFRAME_CONFIRMATION:
@@ -166,6 +180,7 @@ class MainWindow(QMainWindow):
         self.watchlist=self.store.get_setting("watchlist",DEFAULT_WATCHLIST)
         if not isinstance(self.watchlist,list): self.watchlist=list(DEFAULT_WATCHLIST)
         self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None; self.bt_worker=None; self.scan_worker=None; self.position_worker=None
+        self.mt5_worker=None; self.mt5_account=None; self.mt5_quotes={}; self.mt5_market_data={}; self.mt5_account_type="Broker / prop firm"
         self.initialize_day(); self.build_ui(); self.refresh_all()
 
     def load_profile(self):
@@ -221,7 +236,8 @@ class MainWindow(QMainWindow):
         outer.addWidget(side)
         content=QWidget(); cv=QVBoxLayout(content); cv.setContentsMargins(24,19,24,16); cv.setSpacing(14)
         head=QHBoxLayout(); self.page_title=QLabel("Overview"); self.page_title.setObjectName("PageTitle"); head.addWidget(self.page_title); head.addStretch()
-        status=QLabel("PAPER MODE · LOCAL DATABASE"); status.setStyleSheet("color:#77dcb4;background:#112a2a;padding:8px 12px;border-radius:8px;font-size:10px;font-weight:700"); head.addWidget(status); cv.addLayout(head)
+        self.connection_badge=QLabel("●  PAPER · LOCAL"); self.connection_badge.setStyleSheet("color:#77dcb4;background:#10251f;padding:8px 12px;border-radius:8px;font-size:10px;font-weight:800"); head.addWidget(self.connection_badge)
+        self.header_clock=QLabel("LIVE FEED OFF"); self.header_clock.setObjectName("Muted"); head.addWidget(self.header_clock); cv.addLayout(head)
         self.pages=[self.make_overview(),self.make_markets(),self.make_positions(),self.make_challenge(),self.make_journal(),self.make_backtesting(),self.make_settings()]
         for p in self.pages:self.stack.addWidget(p)
         cv.addWidget(self.stack,1)
@@ -236,8 +252,11 @@ class MainWindow(QMainWindow):
         v.addLayout(row)
         bar=QHBoxLayout(); self.symbol=QComboBox(); self.symbol.addItems(self.watchlist); self.symbol.setMinimumWidth(150)
         self.tf=QComboBox(); self.tf.addItems(["15m","1h","4h","1d"])
-        self.fetch_button=QPushButton("↻  Fetch & analyse"); self.fetch_button.setObjectName("Primary"); self.fetch_button.clicked.connect(self.fetch_selected)
-        bar.addWidget(QLabel("Instrument")); bar.addWidget(self.symbol); bar.addWidget(QLabel("Timeframe")); bar.addWidget(self.tf); bar.addStretch(); bar.addWidget(self.fetch_button); v.addLayout(bar)
+        self.data_source=QComboBox(); self.data_source.addItems(["Yahoo · delayed","MT5 · live"]); self.data_source.setMinimumWidth(145)
+        self.live_quote_label=QLabel("No live quote"); self.live_quote_label.setObjectName("Muted")
+        self.fetch_button=QPushButton("↻  Analyse market"); self.fetch_button.setObjectName("Primary"); self.fetch_button.clicked.connect(self.fetch_selected)
+        bar.addWidget(QLabel("Instrument")); bar.addWidget(self.symbol); bar.addWidget(QLabel("Timeframe")); bar.addWidget(self.tf)
+        bar.addWidget(self.data_source); bar.addStretch(); bar.addWidget(self.live_quote_label); bar.addWidget(self.fetch_button); v.addLayout(bar)
         upper=QHBoxLayout()
         ch,chl=self.panel("Price action","OHLC candles with EMA 20 / EMA 50 overlays")
         self.chart=CandleChart(); chl.addWidget(self.chart); upper.addWidget(ch,3)
@@ -266,7 +285,7 @@ class MainWindow(QMainWindow):
         self.overview_table=self.table(["Symbol","Side","Quantity","Entry","Mark","Floating P/L"]); self.overview_table.setMaximumHeight(190); pv.addWidget(self.overview_table)
         goto=QPushButton("Manage positions →"); goto.clicked.connect(lambda:self.navigate(2)); pv.addWidget(goto)
         lower.addWidget(pos,3); v.addLayout(lower,2)
-        self.data_status=QLabel("No data loaded."); self.data_status.setObjectName("Muted"); v.addWidget(self.data_status)
+        self.data_status=QLabel("Choose a data source. MT5 live feed is available after connecting a supported terminal."); self.data_status.setObjectName("Muted"); v.addWidget(self.data_status)
         return page
 
     def make_markets(self):
@@ -287,7 +306,7 @@ class MainWindow(QMainWindow):
         self.scan_button=QPushButton("Scan watchlist"); self.scan_button.setObjectName("Primary"); self.scan_button.clicked.connect(self.scan_watchlist)
         analyse=QPushButton("Analyse selected"); analyse.clicked.connect(self.analyse_selected)
         controls.addWidget(self.scan_button); controls.addStretch(); controls.addWidget(analyse); rv.addLayout(controls)
-        self.scan_status=QLabel("No scan run yet. Scanning is on demand and may take several minutes for large watchlists.")
+        self.scan_status=QLabel("No scan run yet. Parallel background scanning keeps the interface responsive.")
         self.scan_status.setObjectName("Muted"); self.scan_status.setWordWrap(True); rv.addWidget(self.scan_status)
         note=QLabel("Yahoo data can be delayed or rate-limited. LONG/SHORT are directional biases; ACTION remains WAIT when higher-timeframe or news safety gates block entry.")
         note.setWordWrap(True); note.setObjectName("Muted"); rv.addWidget(note)
@@ -380,27 +399,148 @@ class MainWindow(QMainWindow):
         return page
 
     def make_settings(self):
-        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
-        p,pv=self.panel("System integrity and limitations")
-        text=("EXECUTION: paper trading only. No live broker adapter or live-order route is present.\n\n"
-        "MARKET DATA: Yahoo Finance OHLCV. Quotes can be delayed, incomplete, revised or rate-limited.\n\n"
-        "ANALYSIS: existing repository indicators, market structure, ICT-style approximations and weighted confluence. "
-        "Scores are rule-based points, not win probabilities. Higher timeframe alignment is required when configured.\n\n"
-        "NEWS: no verified economic calendar is connected. The current fail-closed news filter blocks directional signals "
-        "from becoming actionable until news status can be verified.\n\n"
-        "ORDER FLOW: spot FX is decentralized; consolidated footprint, bid/ask delta, CVD and global order-book data "
-        "are not included.\n\n"
-        "SIMULATION: starter instrument metadata is approximate. P/L excludes costs, margin, liquidation, funding, "
-        "latency and broker execution rules. This is a research tool, not financial advice or a profitability claim.")
-        info=QLabel(text); info.setWordWrap(True); info.setStyleSheet("color:#b5c2d6;font-size:13px"); pv.addWidget(info); v.addWidget(p); v.addStretch(); return page
+        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0); v.setSpacing(12)
+        p,pv=self.panel("Broker & prop-firm connection","Connect a MetaTrader 5 terminal for live bid/ask quotes, account equity and open-position monitoring. The password is used only in memory and is never saved by the app.")
+        form=QFormLayout()
+        self.mt5_account_type=QComboBox(); self.mt5_account_type.addItems(["Broker account","Prop-firm account","Demo account"])
+        self.mt5_login=QLineEdit(); self.mt5_login.setPlaceholderText("MT5 account number")
+        self.mt5_password=QLineEdit(); self.mt5_password.setEchoMode(QLineEdit.EchoMode.Password); self.mt5_password.setPlaceholderText("Trading password")
+        self.mt5_server=QLineEdit(); self.mt5_server.setPlaceholderText("Exact server name shown in MT5")
+        self.mt5_path=QLineEdit(); self.mt5_path.setPlaceholderText("Optional terminal64.exe path")
+        form.addRow("Connection type",self.mt5_account_type); form.addRow("Account login",self.mt5_login)
+        form.addRow("Password",self.mt5_password); form.addRow("Server",self.mt5_server); form.addRow("Terminal path",self.mt5_path)
+        pv.addLayout(form)
+        actions=QHBoxLayout(); self.mt5_connect_button=QPushButton("Connect MT5"); self.mt5_connect_button.setObjectName("Primary")
+        self.mt5_connect_button.clicked.connect(self.connect_mt5)
+        self.mt5_disconnect_button=QPushButton("Disconnect"); self.mt5_disconnect_button.clicked.connect(self.disconnect_mt5); self.mt5_disconnect_button.setEnabled(False)
+        actions.addWidget(self.mt5_connect_button); actions.addWidget(self.mt5_disconnect_button); actions.addStretch(); pv.addLayout(actions)
+        self.mt5_status=QLabel("Not connected · Install MetaTrader 5 desktop terminal and the optional MT5 bridge."); self.mt5_status.setObjectName("Muted"); self.mt5_status.setWordWrap(True); pv.addWidget(self.mt5_status)
+        self.mt5_account_detail=QLabel("Account balance, equity, margin and positions will appear here after connection.")
+        self.mt5_account_detail.setWordWrap(True); self.mt5_account_detail.setStyleSheet("color:#b8c7d8"); pv.addWidget(self.mt5_account_detail)
+        self.mt5_positions_table=self.table(["Ticket","Symbol","Side","Volume","Entry","Current","SL","TP","Floating P/L"])
+        self.mt5_positions_table.setMinimumHeight(180); pv.addWidget(self.mt5_positions_table)
+        v.addWidget(p)
+        info,iv=self.panel("Data modes & safety")
+        note=QLabel("LOCAL PAPER: trades stay in this app's SQLite journal and never reach a broker.\n\n"
+            "MT5 LIVE DATA: quotes and candles come from your connected terminal; account metrics and open positions are read-only. "
+            "This first connection does not send, modify or close broker orders.\n\n"
+            "PROP FIRMS: connect using the MT5 login/server issued by your firm. The firm must actually support MT5; "
+            "cTrader and proprietary platforms require separate adapters. Configure the firm's exact daily loss, overall drawdown, "
+            "trailing rules and reset timezone in Prop challenge.\n\n"
+            "YAHOO: fallback historical data may be delayed and is not an execution-grade feed. Higher-timeframe and news checks "
+            "must identify their own source; a live quote does not make an unverified news calendar live.")
+        note.setWordWrap(True); note.setStyleSheet("color:#9eafc2"); iv.addWidget(note); v.addWidget(info); v.addStretch()
+        return page
+
+    def connect_mt5(self):
+        if self.mt5_worker and self.mt5_worker.isRunning(): return
+        login=self.mt5_login.text().strip(); password=self.mt5_password.text(); server=self.mt5_server.text().strip()
+        if not login.isdigit() or not password or not server:
+            QMessageBox.warning(self,"Connection details required","Enter the MT5 account number, trading password and exact server name.")
+            return
+        credentials={"login":login,"password":password,"server":server,"path":self.mt5_path.text().strip()}
+        self.mt5_account_type_label=self.mt5_account_type.currentText()
+        self.mt5_connect_button.setEnabled(False); self.mt5_connect_button.setText("Connecting…")
+        self.mt5_status.setText("Starting MT5 terminal connection…")
+        self.mt5_worker=MT5StreamWorker(credentials,self.watchlist,self.tf.currentText(),self)
+        self.mt5_worker.connected.connect(self.mt5_connected)
+        self.mt5_worker.quotes.connect(self.mt5_quotes_received)
+        self.mt5_worker.bars.connect(self.mt5_bars_received)
+        self.mt5_worker.account.connect(self.mt5_account_received)
+        self.mt5_worker.failed.connect(self.mt5_error)
+        self.mt5_worker.disconnected.connect(self.mt5_disconnected)
+        self.mt5_worker.start()
+        self.mt5_password.clear()
+
+    def mt5_connected(self,details):
+        self.mt5_connect_button.setEnabled(False); self.mt5_disconnect_button.setEnabled(True)
+        self.mt5_status.setText(f"Connected · {details['company']} · {details['server']} · {details['mode']}")
+        self.connection_badge.setText(f"●  MT5 · {details['mode']}")
+        self.connection_badge.setStyleSheet("color:#7ce0b2;background:#102a23;padding:8px 12px;border-radius:8px;font-size:10px;font-weight:800")
+        self.header_clock.setText("LIVE FEED CONNECTED")
+        self.data_source.setCurrentText("MT5 · live")
+        self.data_status.setText("MT5 connected. Waiting for first live candle snapshot…")
+
+    def mt5_quotes_received(self,quotes):
+        self.mt5_quotes.update(quotes)
+        symbol=self.symbol.currentText() if hasattr(self,"symbol") else ""
+        q=self.mt5_quotes.get(symbol)
+        if q:
+            self.live_quote_label.setText(f"● {symbol}  {q['bid']:.5f} / {q['ask']:.5f}")
+            self.live_quote_label.setStyleSheet("color:#65d9a7;font-weight:750")
+            self.header_clock.setText("LIVE · "+q["time"][11:19]+" UTC")
+            row_by_symbol={self.market_table.item(i,0).text():i for i in range(self.market_table.rowCount())}
+            row=row_by_symbol.get(symbol)
+            if row is not None and self.market_table.item(row,3):
+                self.market_table.item(row,3).setText(f"{q['mid']:.6f}")
+            if self.chart.bars:
+                self.chart.set_live_price(q["mid"])
+
+    def mt5_bars_received(self,payload):
+        symbol=payload["symbol"]; bars=payload["bars"]
+        self.mt5_market_data[symbol]=payload
+        if symbol!=self.symbol.currentText() or self.data_source.currentText()!="MT5 · live": return
+        closes=[b["close"] for b in bars]
+        import pandas as pd
+        s=pd.Series(closes,dtype=float)
+        e20=s.ewm(span=20,adjust=False).mean().tolist()
+        e50=s.ewm(span=50,adjust=False).mean().tolist()
+        self.chart.set_data(bars,e20,e50)
+        self.data_status.setText(f"MT5 LIVE · {symbol} · {payload['timeframe']} · {len(bars)} candles · terminal feed")
+        q=self.mt5_quotes.get(symbol)
+        if q:self.live_quote_label.setText(f"● {symbol}  {q['bid']:.5f} / {q['ask']:.5f}")
+
+    def mt5_account_received(self,account):
+        self.mt5_account=account
+        positions=account["positions"]
+        self.mt5_account_detail.setText(
+            f"{account['name']} · {account['company']} · {account['server']} · {account['mode']}\n"
+            f"Login {account['login']} · {account['currency']} · Leverage 1:{account['leverage']}\n"
+            f"Balance {account['currency']} {account['balance']:,.2f}   Equity {account['currency']} {account['equity']:,.2f}   "
+            f"Floating P/L {account['currency']} {account['profit']:+,.2f}   Free margin {account['currency']} {account['free_margin']:,.2f}")
+        self.mt5_positions_table.setRowCount(len(positions))
+        for i,p in enumerate(positions):
+            values=[p["ticket"],p["symbol"],p["side"],p["volume"],p["entry"],p["mark"],p["stop"],p["target"],p["profit"]]
+            for j,value in enumerate(values): self.mt5_positions_table.setItem(i,j,QTableWidgetItem(str(value)))
+
+    def mt5_error(self,message):
+        self.mt5_status.setText("MT5: "+message)
+        self.footer.setText("MT5 connection warning: "+message)
+
+    def disconnect_mt5(self):
+        if self.mt5_worker and self.mt5_worker.isRunning():
+            self.mt5_worker.stop()
+        self.mt5_worker=None; self.mt5_account=None; self.mt5_quotes.clear(); self.mt5_market_data.clear()
+        self.mt5_connect_button.setEnabled(True); self.mt5_connect_button.setText("Connect MT5")
+        self.mt5_disconnect_button.setEnabled(False)
+        self.mt5_status.setText("Disconnected.")
+        self.connection_badge.setText("●  PAPER · LOCAL")
+        self.connection_badge.setStyleSheet("color:#77dcb4;background:#10251f;padding:8px 12px;border-radius:8px;font-size:10px;font-weight:800")
+        self.header_clock.setText("LIVE FEED OFF")
+        self.live_quote_label.setText("No live quote"); self.live_quote_label.setStyleSheet("")
+        self.data_source.setCurrentText("Yahoo · delayed")
+
+    def mt5_disconnected(self):
+        if self.mt5_worker and not self.mt5_worker.isRunning():
+            self.mt5_connect_button.setEnabled(True); self.mt5_connect_button.setText("Connect MT5")
+            self.mt5_disconnect_button.setEnabled(False)
+
+    def closeEvent(self,event):
+        if self.mt5_worker and self.mt5_worker.isRunning():
+            self.mt5_worker.stop()
+        for worker in (self.worker,self.bt_worker,self.scan_worker,self.position_worker):
+            if worker and worker.isRunning():
+                worker.requestInterruption(); worker.wait(1500)
+        event.accept()
 
     def navigate(self,i):
         self.stack.setCurrentIndex(i); names=["Overview","Markets & watchlist","Open positions","Prop challenge","Trade journal","Backtesting","Settings & data"]
         self.page_title.setText(names[i])
         for j,b in enumerate(self.nav):b.setChecked(i==j)
-        if i==2:self.refresh_positions()
-        if i==3:self.refresh_challenge()
-        if i==4:self.refresh_journal()
+        if i==0:self.refresh_overview()
+        elif i==2:self.refresh_positions()
+        elif i==3:self.refresh_challenge()
+        elif i==4:self.refresh_journal()
 
     def run_backtest(self):
         if self.bt_worker and self.bt_worker.isRunning():return
@@ -435,10 +575,30 @@ class MainWindow(QMainWindow):
 
     def fetch_selected(self):
         if self.worker and self.worker.isRunning():return
-        self.fetch_button.setEnabled(False); self.fetch_button.setText("Fetching…")
-        self.data_status.setText("Fetching market data and applying the safety gates…")
-        self.worker=MarketWorker(self.symbol.currentText(),self.tf.currentText())
+        symbol=self.symbol.currentText(); timeframe=self.tf.currentText(); payload=None
+        if self.data_source.currentText()=="MT5 · live":
+            payload=self.mt5_market_data.get(symbol)
+            if not self.mt5_worker or not self.mt5_worker.isRunning():
+                QMessageBox.warning(self,"MT5 is not connected","Connect an MT5 terminal in Settings & data first."); return
+            if payload is None:
+                self.data_status.setText("Waiting for MT5 history snapshot for "+symbol); return
+            if payload["timeframe"]!=timeframe:
+                self.data_status.setText(f"MT5 stream currently uses {payload['timeframe']}. Reconnect after selecting {timeframe}."); return
+            payload={"symbol":symbol,"timeframe":timeframe,"bars":payload["bars"],
+                "timestamp":payload["bars"][-1]["time"],"frame":self.mt5_frame(payload["bars"])}
+        self.fetch_button.setEnabled(False); self.fetch_button.setText("Analysing…")
+        self.data_status.setText("Running analysis and safety checks in background…")
+        self.worker=MarketWorker(symbol,timeframe,payload)
         self.worker.completed.connect(self.market_complete); self.worker.start()
+
+    @staticmethod
+    def mt5_frame(bars):
+        import pandas as pd
+        frame=pd.DataFrame({"Open":[x["open"] for x in bars],"High":[x["high"] for x in bars],
+            "Low":[x["low"] for x in bars],"Close":[x["close"] for x in bars],
+            "Volume":[x["volume"] for x in bars]},
+            index=pd.to_datetime([x["time"] for x in bars],utc=True))
+        return frame
 
     def market_complete(self,result,error):
         self.fetch_button.setEnabled(True); self.fetch_button.setText("↻  Fetch & analyse")
@@ -615,7 +775,11 @@ class MainWindow(QMainWindow):
         colors=[None,None,"#58d3a1" if today>=0 else "#f07883",
                 "#58d3a1" if m["unrealized_pnl"]>=0 else "#f07883",None]
         for c,val,col in zip(self.cards,vals,colors):c.set_value(val,color=col)
-        self.refresh_positions(); self.refresh_overview(); self.refresh_journal(); self.refresh_challenge()
+        page=self.stack.currentIndex() if hasattr(self,"stack") else 0
+        if page==0:self.refresh_overview()
+        elif page==2:self.refresh_positions()
+        elif page==3:self.refresh_challenge()
+        elif page==4:self.refresh_journal()
 
     def floating(self,r):
         mark=float(r["last_price"] or r["entry"]); direction=1 if r["side"]=="BUY" else -1
@@ -739,7 +903,7 @@ class MainWindow(QMainWindow):
         if not self.watchlist:
             QMessageBox.information(self,"Empty watchlist","Add at least one market before scanning."); return
         self.scan_button.setEnabled(False); self.scan_button.setText("Scanning…")
-        self.scan_status.setText(f"Scanning {len(self.watchlist)} symbols on 15m data with higher-timeframe and news checks…")
+        self.scan_status.setText(f"Scanning {len(self.watchlist)} symbols in parallel on 15m data with higher-timeframe and news checks…")
         self.scan_worker=WatchlistScanWorker(self.watchlist,"15m")
         self.scan_worker.progress.connect(self.scan_progress)
         self.scan_worker.completed.connect(self.scan_complete)

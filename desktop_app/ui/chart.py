@@ -7,7 +7,8 @@ class CandleChart(QWidget):
     def __init__(self,parent=None):
         super().__init__(parent)
         self.bars=[]; self.ema20=[]; self.ema50=[]
-        self.setMinimumHeight(300)
+        self.setMinimumHeight(300); self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent,True)
+        self.setAutoFillBackground(False)
 
     def set_data(self,bars,ema20=None,ema50=None):
         self.bars=list(bars or [])[-100:]
@@ -15,9 +16,17 @@ class CandleChart(QWidget):
         self.ema50=list(ema50 or [])[-100:]
         self.update()
 
+    def set_live_price(self,price):
+        if not self.bars or price<=0:return
+        last=self.bars[-1]
+        last["close"]=float(price)
+        last["high"]=max(float(last["high"]),float(price))
+        last["low"]=min(float(last["low"]),float(price))
+        self.update()
+
     def paintEvent(self,event):
-        p=QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(),QColor("#0e1729"))
+        p=QPainter(self)
+        p.fillRect(self.rect(),QColor("#0c131b"))
         r=self.rect().adjusted(54,18,-18,-34)
         if len(self.bars)<2:
             p.setPen(QColor("#8996ad"))
@@ -27,7 +36,7 @@ class CandleChart(QWidget):
         hi=max(float(x["high"]) for x in self.bars)
         span=max(hi-lo,1e-12); pad=span*.08; lo-=pad; hi+=pad; span=hi-lo
         def y(v): return int(r.bottom()-(float(v)-lo)/span*r.height())
-        p.setPen(QPen(QColor("#24314b"),1))
+        p.setPen(QPen(QColor("#1e2a36"),1))
         p.setFont(QFont("Segoe UI",8))
         for i in range(5):
             val=hi-i*span/4; yy=y(val)
@@ -38,7 +47,7 @@ class CandleChart(QWidget):
         for i,b in enumerate(self.bars):
             x=int(r.left()+(i+.5)*step)
             up=float(b["close"])>=float(b["open"])
-            color=QColor("#35c99a") if up else QColor("#f16d7a")
+            color=QColor("#22c995") if up else QColor("#f06473")
             p.setPen(QPen(color,1.2)); p.drawLine(x,y(b["high"]),x,y(b["low"]))
             top=min(y(b["open"]),y(b["close"])); height=max(2,abs(y(b["open"])-y(b["close"])))
             p.fillRect(x-body//2,top,body,height,color)
@@ -66,8 +75,8 @@ class EquityCurve(QWidget):
     def set_values(self,values):
         self.values=[float(v) for v in values]; self.update()
     def paintEvent(self,event):
-        p=QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(),QColor("#0e1729"))
+        p=QPainter(self)
+        p.fillRect(self.rect(),QColor("#0c131b"))
         r=self.rect().adjusted(54,15,-18,-25)
         if len(self.values)<2:
             p.setPen(QColor("#8996ad")); p.drawText(r,Qt.AlignmentFlag.AlignCenter,"Run a backtest to view the equity curve"); return
