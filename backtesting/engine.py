@@ -13,6 +13,19 @@ import math
 import pandas as pd
 
 
+def _finite_float(name, value):
+    """Return a finite float or raise a user-facing validation error."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite number.")
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a finite number.") from exc
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be a finite number.")
+    return result
+
+
 def run_signal_backtest(
     frame: pd.DataFrame,
     signals: pd.Series,
@@ -45,28 +58,28 @@ def run_signal_backtest(
     if not isinstance(signals, pd.Series):
         raise TypeError("signals must be a pandas Series.")
 
+    starting_cash = _finite_float("starting_cash", starting_cash)
     if starting_cash <= 0:
         raise ValueError("starting_cash must be positive.")
 
-    for name, value in {
-        "fee_bps": fee_bps,
-        "slippage_bps": slippage_bps,
-        "spread_bps": spread_bps,
-    }.items():
-        if not math.isfinite(value) or value < 0:
-            raise ValueError(f"{name} must be finite and non-negative.")
+    fee_bps = _finite_float("fee_bps", fee_bps)
+    slippage_bps = _finite_float("slippage_bps", slippage_bps)
+    spread_bps = _finite_float("spread_bps", spread_bps)
+    if min(fee_bps, slippage_bps, spread_bps) < 0:
+        raise ValueError("Fees, slippage and spread must be non-negative.")
 
+    exposure_fraction = _finite_float("exposure_fraction", exposure_fraction)
     if not 0 < exposure_fraction <= 1:
         raise ValueError("exposure_fraction must be greater than 0 and at most 1.")
 
-    for name, value in {
-        "stop_loss_pct": stop_loss_pct,
-        "take_profit_pct": take_profit_pct,
-    }.items():
-        if value is not None and (
-            not math.isfinite(value) or not 0 < value < 1
-        ):
-            raise ValueError(f"{name} must be between 0 and 1.")
+    if stop_loss_pct is not None:
+        stop_loss_pct = _finite_float("stop_loss_pct", stop_loss_pct)
+        if not 0 < stop_loss_pct < 1:
+            raise ValueError("stop_loss_pct must be between 0 and 1.")
+    if take_profit_pct is not None:
+        take_profit_pct = _finite_float("take_profit_pct", take_profit_pct)
+        if not 0 < take_profit_pct < 1:
+            raise ValueError("take_profit_pct must be between 0 and 1.")
 
     data = frame[["Open", "High", "Low", "Close"]].astype(float)
 
@@ -81,6 +94,9 @@ def run_signal_backtest(
 
     if (data["Low"] > data[["Open", "Close", "High"]].min(axis=1)).any():
         raise ValueError("Low prices are inconsistent with OHLC data.")
+
+    if not signals.index.is_unique:
+        raise ValueError("Signal index must be unique.")
 
     signals = signals.reindex(frame.index).fillna(0)
 
@@ -246,12 +262,25 @@ def run_signal_backtest(
     peaks = equity_curve.cummax().clip(lower=starting_cash)
     drawdown = (equity_curve / peaks) - 1
     max_drawdown = float(drawdown.min() * 100)
+    max_drawdown_cash = float((peaks - equity_curve).max())
 
     wins = [t["net_pnl"] for t in completed_trades if t["net_pnl"] > 0]
     losses = [t["net_pnl"] for t in completed_trades if t["net_pnl"] < 0]
+    net_trade_results = [float(t["net_pnl"]) for t in completed_trades]
 
     gross_profit = sum(wins)
     gross_loss = abs(sum(losses))
+    average_win = sum(wins) / len(wins) if wins else 0.0
+    average_loss = sum(losses) / len(losses) if losses else 0.0
+    expectancy = sum(net_trade_results) / len(net_trade_results) if net_trade_results else 0.0
+    max_consecutive_losses = 0
+    consecutive_losses = 0
+    for trade_result in net_trade_results:
+        if trade_result < 0:
+            consecutive_losses += 1
+            max_consecutive_losses = max(max_consecutive_losses, consecutive_losses)
+        else:
+            consecutive_losses = 0
     profit_factor = (
         gross_profit / gross_loss if gross_loss > 0
         else (float("inf") if gross_profit > 0 else 0.0)
@@ -272,11 +301,19 @@ def run_signal_backtest(
         ),
         "profit_factor": profit_factor,
         "total_fees": float(total_fees),
+        "average_trade_pnl": float(expectancy),
+        "average_win": float(average_win),
+        "average_loss": float(average_loss),
+        "max_consecutive_losses": int(max_consecutive_losses),
+        "max_drawdown_cash": max_drawdown_cash,
         "bars": len(equity_curve),
+        "start_time": str(frame.index[0]),
+        "end_time": str(frame.index[-1]),
         "equity_curve": equity_curve,
         "trades": completed_trades,
         "note": (
-            "Next-bar OHLC simulation with estimated costs. "
+            "Next-bar OHLC simulation with estimated spread, slippage and fees. "
+            "Maximum drawdown is measured on bar closes, not intrabar equity. "
             "When stop and target are both touched, stop is assumed first. "
             "Not tick-level execution and not a guarantee of future results."
         ),
