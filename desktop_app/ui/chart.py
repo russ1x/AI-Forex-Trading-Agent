@@ -6,8 +6,9 @@ from PySide6.QtWidgets import QWidget
 class CandleChart(QWidget):
     def __init__(self,parent=None):
         super().__init__(parent)
-        self.bars=[]; self.ema20=[]; self.ema50=[]
-        self.setMinimumHeight(300); self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent,True)
+        self.bars=[]; self.ema20=[]; self.ema50=[]; self.crosshair=None
+        self.setMinimumHeight(300); self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent,True)
         self.setAutoFillBackground(False)
 
     def set_data(self,bars,ema20=None,ema50=None):
@@ -61,12 +62,42 @@ class CandleChart(QWidget):
             for j,v in enumerate(tail):
                 x=int(r.left()+(offset+j+.5)*step); points.append((x,y(v)))
             for a,b in zip(points,points[1:]): p.drawLine(a[0],a[1],b[0],b[1])
+        if self.crosshair is not None:
+            cx,cy=self.crosshair
+            if r.contains(cx,cy):
+                p.setPen(QPen(QColor("#7890ad"),1,Qt.PenStyle.DashLine))
+                p.drawLine(cx,r.top(),cx,r.bottom()); p.drawLine(r.left(),cy,r.right(),cy)
+                cross_value=hi-(cy-r.top())/max(1,r.height())*span
+                p.fillRect(r.right()-76,cy-10,76,20,QColor("#263d58"))
+                p.setPen(QColor("#f2f6fb")); p.setFont(QFont("Segoe UI",8,QFont.Weight.Bold))
+                p.drawText(r.right()-72,cy+4,f"{cross_value:.5f}")
         p.setPen(QColor("#8795ad"))
         for i,label in enumerate(("EMA 20","EMA 50")):
             color=QColor("#5f91ff") if i==0 else QColor("#e6b85c")
             p.setPen(QPen(color,2)); p.drawLine(r.left()+i*85,r.bottom()+20,r.left()+i*85+18,r.bottom()+20)
             p.setPen(QColor("#8795ad")); p.drawText(r.left()+i*85+24,r.bottom()+24,label)
         p.setPen(QColor("#6f7f99")); p.drawText(r.right()-100,r.bottom()+24,f"{n} candles")
+
+    def mouseMoveEvent(self,event):
+        point=event.position().toPoint()
+        plot=self.rect().adjusted(54,18,-18,-34)
+        if len(self.bars)>=2 and plot.contains(point):
+            self.crosshair=(point.x(),point.y())
+            index=min(len(self.bars)-1,max(0,int((point.x()-plot.left())/max(1,plot.width())*len(self.bars))))
+            bar=self.bars[index]
+            self.setToolTip(
+                f"{bar.get('time','')}\\n"
+                f"O {float(bar['open']):.6f}  H {float(bar['high']):.6f}\\n"
+                f"L {float(bar['low']):.6f}  C {float(bar['close']):.6f}"
+            )
+        else:
+            self.crosshair=None; self.setToolTip("")
+        self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self,event):
+        self.crosshair=None; self.setToolTip(""); self.update()
+        super().leaveEvent(event)
 
 class EquityCurve(QWidget):
     """Compact equity curve chart for historical simulations."""
