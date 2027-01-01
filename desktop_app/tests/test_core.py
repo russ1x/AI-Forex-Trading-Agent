@@ -187,3 +187,20 @@ def test_open_position_ignores_candle_that_started_before_entry():
                              bar_time="2027-01-02T12:00:00+00:00")
         assert events==[]
         assert s.list_trades("OPEN")[0]["id"]==tid
+
+
+def test_account_metrics_ignore_legacy_non_finite_trade_values():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"legacy-nan.db")
+        tid=s.open_trade("EURUSD=X","BUY",1000,1.1,1.09,1.12)
+        with s.connect() as db:
+            db.execute("UPDATE trades SET last_price=? WHERE id=?",(float("nan"),tid))
+            db.execute("INSERT INTO trades(symbol,side,quantity,entry,stop,target,status,pnl) VALUES(?,?,?,?,?,?,?,?)",
+                       ("GBPUSD=X","BUY",1000,1.25,1.24,1.27,"CLOSED",float("nan")))
+        metrics=s.account_metrics(10000)
+        assert metrics["balance"]==pytest.approx(10000)
+        assert metrics["equity"]==pytest.approx(10000)
+        assert metrics["open_positions"]==1
+        assert metrics["closed_trades"]==1
+        assert all(__import__("math").isfinite(metrics[k]) for k in
+                   ("starting_balance","realized_pnl","unrealized_pnl","balance","equity"))
