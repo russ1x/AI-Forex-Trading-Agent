@@ -118,3 +118,42 @@ def test_trading_days_use_selected_timezone():
             db.execute("UPDATE trades SET created_at='2027-01-02 02:00:00' WHERE id=?",(second,))
         assert s.trading_days("UTC")==2
         assert s.trading_days("Asia/Tashkent")==1
+
+
+def test_position_size_rejects_zero_stop_distance():
+    with pytest.raises(ValueError,match="Stop price must differ"):
+        position_size(10000,.5,1.1,1.1)
+
+def test_close_trade_rejects_invalid_conversion_rate():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"bad-rate.db")
+        tid=s.open_trade("EURUSD=X","BUY",1000,1.1,1.09,1.12)
+        with pytest.raises(ValueError,match="conversion rate"):
+            s.close_trade(tid,1.11,float("nan"))
+        assert s.list_trades("OPEN")[0]["id"]==tid
+
+def test_mark_symbol_rejects_invalid_conversion_rate():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"bad-mark.db")
+        s.open_trade("EURUSD=X","BUY",1000,1.1,1.09,1.12)
+        with pytest.raises(ValueError,match="conversion rate"):
+            s.mark_symbol("EURUSD=X",1.11,quote_to_account_rate=float("inf"))
+
+def test_update_protection_levels_and_validate_direction():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"protection.db")
+        tid=s.open_trade("EURUSD=X","BUY",1000,1.1,1.09,1.12)
+        s.update_protection_levels(tid,1.095,1.13)
+        row=s.list_trades("OPEN")[0]
+        assert row["stop"]==pytest.approx(1.095) and row["target"]==pytest.approx(1.13)
+        with pytest.raises(ValueError,match="For BUY"):
+            s.update_protection_levels(tid,1.11,1.13)
+
+def test_closed_trade_day_counts_toward_trading_days():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"days-closed.db")
+        tid=s.open_trade("EURUSD=X","BUY",1000,1.1,1.09,1.12)
+        with s.connect() as db:
+            db.execute("UPDATE trades SET created_at='2027-01-01 20:00:00', closed_at='2027-01-02 10:00:00' WHERE id=?",(tid,))
+        assert s.trading_days("UTC")==2
+        assert s.trading_days("Asia/Tashkent")==2

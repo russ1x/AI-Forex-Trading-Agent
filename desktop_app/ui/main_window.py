@@ -7,7 +7,7 @@ import sys
 from PySide6.QtCore import Qt,QThread,Signal
 from PySide6.QtGui import QColor,QFont
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,
- QStackedWidget,QComboBox,QDoubleSpinBox,QSpinBox,QLineEdit,QTableWidget,QTableWidgetItem,QMessageBox,
+ QStackedWidget,QComboBox,QDoubleSpinBox,QSpinBox,QLineEdit,QTableWidget,QTableWidgetItem,QMessageBox,QDialog,QDialogButtonBox,
  QHeaderView,QFormLayout,QListWidget,QListWidgetItem,QAbstractItemView,QProgressBar,QFileDialog)
 from desktop_app.core.market_data import fetch_market_data,fetch_frame
 from desktop_app.core.risk import RiskProfile,evaluate_account,position_size
@@ -281,8 +281,9 @@ class MainWindow(QMainWindow):
         p,pv=self.panel("Open paper positions","Positions update when you fetch a new candle for the same symbol. Stop is assumed first if one candle touches both stop and target.")
         self.positions=self.table(["ID","Symbol","Side","Qty","Entry","Mark","Stop","Target","Floating P/L"]); pv.addWidget(self.positions,1)
         row=QHBoxLayout(); refresh=QPushButton("Refresh"); refresh.clicked.connect(self.refresh_all)
+        modify=QPushButton("Modify stop / target"); modify.clicked.connect(self.modify_position)
         close=QPushButton("Close at last mark"); close.setObjectName("Primary"); close.clicked.connect(self.close_position)
-        row.addWidget(refresh); row.addStretch(); row.addWidget(close); pv.addLayout(row); v.addWidget(p); return page
+        row.addWidget(refresh); row.addWidget(modify); row.addStretch(); row.addWidget(close); pv.addLayout(row); v.addWidget(p); return page
 
     def make_challenge(self):
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
@@ -488,14 +489,48 @@ class MainWindow(QMainWindow):
         rate=self.quote_rate(symbol,entry); cash_risk=abs(entry-stop)*qty*spec.point_value*rate
         budget=m["equity"]*self.profile.risk_per_trade_pct/100
         if cash_risk>budget*1.001:
-            answer=QMessageBox.question(self,"Trade exceeds risk budget",
-                f"Estimated stop risk is USD {cash_risk:,.2f}; the configured budget is USD {budget:,.2f}.\nOpen this manual paper trade anyway?",
-                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
-            if answer!=QMessageBox.StandardButton.Yes:return
+            QMessageBox.warning(self,"Risk budget exceeded",
+                f"Estimated stop risk is USD {cash_risk:,.2f}, above the configured per-trade budget of USD {budget:,.2f}.\n"
+                "The paper order was rejected. Use 'Size from risk' or adjust your risk profile before retrying.")
+            return
         try:
             trade_id=self.store.open_trade(symbol,side,qty,entry,stop,target,spec.point_value,rate)
             self.refresh_all(); QMessageBox.information(self,"Paper position created",f"Position #{trade_id} saved locally. No broker order was sent.")
         except Exception as exc:QMessageBox.warning(self,"Trade rejected",str(exc))
+
+    def modify_position(self):
+        row=self.positions.currentRow()
+        if row<0:
+            QMessageBox.information(self,"Select a position","Select an open position first.")
+            return
+        trade_id=int(self.positions.item(row,0).text())
+        trade=next((x for x in self.store.list_trades("OPEN") if x["id"]==trade_id),None)
+        if trade is None:
+            QMessageBox.warning(self,"Position unavailable","This paper position is no longer open.")
+            self.refresh_all()
+            return
+        dialog=QDialog(self)
+        dialog.setWindowTitle(f"Modify protection · Position #{trade_id}")
+        dialog.setMinimumWidth(380)
+        layout=QVBoxLayout(dialog)
+        note=QLabel(f'{trade["symbol"]} · {trade["side"]} · Entry {trade["entry"]:.6f}\\n'
+                    "Only the stop and target are changed. Quantity and entry remain unchanged.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        form=QFormLayout()
+        stop=QDoubleSpinBox(); stop.setRange(0.00000001,1000000000000); stop.setDecimals(8); stop.setValue(float(trade["stop"]))
+        target=QDoubleSpinBox(); target.setRange(0.00000001,1000000000000); target.setDecimals(8); target.setValue(float(trade["target"]))
+        form.addRow("New stop price",stop); form.addRow("New target price",target)
+        layout.addLayout(form)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:return
+        try:
+            self.store.update_protection_levels(trade_id,stop.value(),target.value())
+            self.refresh_all()
+            QMessageBox.information(self,"Protection updated","Stop and target were updated in the local paper ledger.")
+        except ValueError as exc:
+            QMessageBox.warning(self,"Invalid protection levels",str(exc))
 
     def close_position(self):
         row=self.positions.currentRow()
@@ -521,6 +556,12 @@ class MainWindow(QMainWindow):
         try:p.validate()
         except ValueError as exc:QMessageBox.warning(self,"Invalid profile",str(exc)); return
         previous=self.profile
+        if p.starting_balance!=previous.starting_balance and self.store.list_trades(limit=1):
+            QMessageBox.warning(self,"Starting balance locked",
+                "The account has trading history. Starting balance cannot be changed without corrupting the challenge's historical P/L. "
+                "Keep the original balance for this challenge.")
+            self.start.setValue(previous.starting_balance)
+            return
         self.profile=p; self.store.set_setting("risk_profile",p.to_dict())
         if (p.starting_balance!=previous.starting_balance or p.reset_timezone!=previous.reset_timezone):
             metrics=self.store.account_metrics(p.starting_balance)

@@ -61,6 +61,7 @@ def position_size(balance,risk_pct,entry,stop,point_value=1.0,quote_to_account_r
         raise ValueError("Balance, prices and conversion multipliers must be positive; risk must be in (0, 100].")
     if quantity_step<=0 or minimum_quantity<0: raise ValueError("Quantity step must be positive and minimum cannot be negative.")
     distance=abs(Decimal(str(entry))-Decimal(str(stop)))
+    if distance==0: raise ValueError("Stop price must differ from entry price.")
     risk_cash=Decimal(str(balance))*Decimal(str(risk_pct))/Decimal("100")
     unit_risk=distance*Decimal(str(point_value))*Decimal(str(quote_to_account_rate))
     raw=risk_cash/unit_risk; step=Decimal(str(quantity_step))

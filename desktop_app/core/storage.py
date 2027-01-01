@@ -67,7 +67,9 @@ class Store:
         with self.connect() as db:
             row=db.execute("SELECT * FROM trades WHERE id=? AND status='OPEN'",(trade_id,)).fetchone()
             if row is None: raise ValueError("Open paper trade not found.")
-            rate=float(quote_to_account_rate or row["quote_to_account_rate"] or 1.0)
+            rate=float(row["quote_to_account_rate"] or 1.0) if quote_to_account_rate is None else float(quote_to_account_rate)
+            if not math.isfinite(rate) or rate<=0:
+                raise ValueError("Quote-to-account conversion rate must be finite and positive.")
             direction=1 if row["side"]=="BUY" else -1
             pnl=direction*(exit_price-row["entry"])*row["quantity"]*row["point_value"]*rate
             db.execute("UPDATE trades SET status='CLOSED',closed_at=?,exit=?,last_price=?,pnl=?,quote_to_account_rate=? WHERE id=?",
@@ -81,6 +83,8 @@ class Store:
                 raise ValueError("Candle low/high must be finite and positive.")
         if low is not None and high is not None and low>high:
             raise ValueError("Candle low cannot exceed candle high.")
+        if quote_to_account_rate is not None and (not math.isfinite(float(quote_to_account_rate)) or float(quote_to_account_rate)<=0):
+            raise ValueError("Quote-to-account conversion rate must be finite and positive.")
         closed=[]
         with self.connect() as db:
             rows=db.execute("SELECT * FROM trades WHERE symbol=? AND status='OPEN'",(symbol,)).fetchall()
@@ -102,14 +106,29 @@ class Store:
                                (last_price,rate,row["id"]))
         return closed
 
+    def update_protection_levels(self,trade_id,stop,target):
+        """Update stop/target for an open paper position without changing its entry."""
+        if not all(math.isfinite(float(x)) and float(x)>0 for x in (stop,target)):
+            raise ValueError("Stop and target must be finite positive prices.")
+        with self.connect() as db:
+            row=db.execute("SELECT * FROM trades WHERE id=? AND status='OPEN'",(trade_id,)).fetchone()
+            if row is None: raise ValueError("Open paper trade not found.")
+            if row["side"]=="BUY" and not float(stop)<float(row["entry"])<float(target):
+                raise ValueError("For BUY, stop must be below entry and target above entry.")
+            if row["side"]=="SELL" and not float(target)<float(row["entry"])<float(stop):
+                raise ValueError("For SELL, target must be below entry and stop above entry.")
+            db.execute("UPDATE trades SET stop=?,target=? WHERE id=?",
+                       (float(stop),float(target),trade_id))
+
     def trading_days(self,timezone_name="UTC"):
         """Count distinct calendar days on which at least one paper trade was opened."""
         zone=ZoneInfo(timezone_name)
         with self.connect() as db:
-            rows=db.execute("SELECT created_at FROM trades").fetchall()
+            rows=db.execute("""SELECT created_at AS stamp FROM trades
+                UNION SELECT closed_at AS stamp FROM trades WHERE closed_at IS NOT NULL""").fetchall()
         days=set()
         for row in rows:
-            stamp=datetime.fromisoformat(str(row["created_at"]))
+            stamp=datetime.fromisoformat(str(row["stamp"]))
             if stamp.tzinfo is None:
                 stamp=stamp.replace(tzinfo=timezone.utc)
             days.add(stamp.astimezone(zone).date().isoformat())
