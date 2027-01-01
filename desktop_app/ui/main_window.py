@@ -264,6 +264,7 @@ class MainWindow(QMainWindow):
         content=QWidget(); cv=QVBoxLayout(content); cv.setContentsMargins(24,19,24,16); cv.setSpacing(14)
         head=QHBoxLayout(); self.page_title=QLabel("Overview"); self.page_title.setObjectName("PageTitle"); head.addWidget(self.page_title); head.addStretch()
         self.connection_badge=QLabel("●  PAPER · LOCAL"); self.connection_badge.setStyleSheet("color:#77dcb4;background:#10251f;padding:8px 12px;border-radius:8px;font-size:10px;font-weight:800"); head.addWidget(self.connection_badge)
+        self.mt5_equity_label=QLabel(""); self.mt5_equity_label.setObjectName("Muted"); head.addWidget(self.mt5_equity_label)
         self.header_clock=QLabel("LIVE FEED OFF"); self.header_clock.setObjectName("Muted"); head.addWidget(self.header_clock); cv.addLayout(head)
         self.pages=[self.make_overview(),self.make_markets(),self.make_positions(),self.make_challenge(),self.make_journal(),self.make_backtesting(),self.make_settings()]
         for p in self.pages:self.stack.addWidget(p)
@@ -343,13 +344,18 @@ class MainWindow(QMainWindow):
     def make_positions(self):
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
         p,pv=self.panel("Open paper positions","Refresh prices fetches the latest available 15-minute candle for each open symbol. If one candle touches both stop and target, the stop is assumed first.")
-        self.positions=self.table(["ID","Symbol","Side","Qty","Entry","Mark","Stop","Target","Floating P/L"]); pv.addWidget(self.positions,1)
+        self.positions=self.table(["ID","Symbol","Side","Qty","Entry","Mark","Stop","Target","Floating P/L"])
+        self.positions.setMinimumHeight(220); pv.addWidget(self.positions,1)
         row=QHBoxLayout(); refresh=QPushButton("Refresh prices · 15m"); refresh.setObjectName("Primary")
         self.position_refresh_button=refresh; refresh.clicked.connect(self.refresh_positions_from_market)
         display=QPushButton("Refresh display"); display.clicked.connect(self.refresh_all)
         modify=QPushButton("Modify stop / target"); modify.clicked.connect(self.modify_position)
         close=QPushButton("Close at last mark"); close.clicked.connect(self.close_position)
-        row.addWidget(refresh); row.addWidget(display); row.addWidget(modify); row.addStretch(); row.addWidget(close); pv.addLayout(row); v.addWidget(p); return page
+        row.addWidget(refresh); row.addWidget(display); row.addWidget(modify); row.addStretch(); row.addWidget(close); pv.addLayout(row); v.addWidget(p)
+        live,lv=self.panel("Connected MT5 positions","Broker and prop-firm positions are mirrored here as read-only data. Manage them in your MT5 terminal.")
+        self.mt5_positions_overview=self.table(["Ticket","Symbol","Side","Volume","Entry","Current","SL","TP","Floating P/L"])
+        self.mt5_positions_overview.setMinimumHeight(150); lv.addWidget(self.mt5_positions_overview,1); v.addWidget(live)
+        return page
 
     def make_challenge(self):
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
@@ -550,7 +556,8 @@ class MainWindow(QMainWindow):
     def mt5_account_received(self,account):
         self.mt5_account=account
         self.connection_badge.setText(f"●  MT5 · {account['mode']}")
-        if self.stack.currentIndex()==6:self.render_mt5_account()
+        self.mt5_equity_label.setText(f"{account['currency']} {account['equity']:,.2f} equity")
+        if self.stack.currentIndex() in (2,6):self.render_mt5_account()
         if self.stack.currentIndex()==3:self.refresh_challenge()
 
     def render_mt5_account(self):
@@ -561,10 +568,11 @@ class MainWindow(QMainWindow):
             f"Login {account['login']} · {account['currency']} · Leverage 1:{account['leverage']}\n"
             f"Balance {account['currency']} {account['balance']:,.2f}   Equity {account['currency']} {account['equity']:,.2f}   "
             f"Floating P/L {account['currency']} {account['profit']:+,.2f}   Free margin {account['currency']} {account['free_margin']:,.2f}")
-        self.mt5_positions_table.setRowCount(len(positions))
-        for i,p in enumerate(positions):
-            values=[p["ticket"],p["symbol"],p["side"],p["volume"],p["entry"],p["mark"],p["stop"],p["target"],p["profit"]]
-            for j,value in enumerate(values): self.mt5_positions_table.setItem(i,j,QTableWidgetItem(str(value)))
+        for table in (self.mt5_positions_table,self.mt5_positions_overview):
+            table.setRowCount(len(positions))
+            for i,p in enumerate(positions):
+                values=[p["ticket"],p["symbol"],p["side"],p["volume"],p["entry"],p["mark"],p["stop"],p["target"],p["profit"]]
+                for j,value in enumerate(values): table.setItem(i,j,QTableWidgetItem(str(value)))
 
     def mt5_error(self,message):
         self.mt5_status.setText("MT5: "+message)
@@ -581,6 +589,7 @@ class MainWindow(QMainWindow):
         self.connection_badge.setText("●  PAPER · LOCAL")
         self.connection_badge.setStyleSheet("color:#77dcb4;background:#10251f;padding:8px 12px;border-radius:8px;font-size:10px;font-weight:800")
         self.header_clock.setText("LIVE FEED OFF")
+        self.mt5_equity_label.setText("")
         self.live_quote_label.setText("No live quote"); self.live_quote_label.setStyleSheet("")
         self.data_source.setCurrentText("Yahoo · delayed")
 
@@ -605,7 +614,9 @@ class MainWindow(QMainWindow):
         self.page_title.setText(names[i])
         for j,b in enumerate(self.nav):b.setChecked(i==j)
         if i==0:self.refresh_overview()
-        elif i==2:self.refresh_positions()
+        elif i==2:
+            self.refresh_positions()
+            self.render_mt5_account()
         elif i==3:self.refresh_challenge()
         elif i==4:self.refresh_journal()
         elif i==6:self.render_mt5_account()
