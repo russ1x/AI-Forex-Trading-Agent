@@ -13,7 +13,7 @@ Run locally on Windows with Python 3.11 from the repository root:
 
 ```powershell
 py -3.11 -m venv .venv
-.venv\\Scripts\\activate
+.venv\Scripts\activate
 python -m pip install -r requirements.txt -r desktop_app/requirements.txt
 python -m desktop_app.app
 ```
