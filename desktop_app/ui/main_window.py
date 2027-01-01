@@ -556,11 +556,14 @@ class MainWindow(QMainWindow):
         try:p.validate()
         except ValueError as exc:QMessageBox.warning(self,"Invalid profile",str(exc)); return
         previous=self.profile
-        if p.starting_balance!=previous.starting_balance and self.store.list_trades(limit=1):
-            QMessageBox.warning(self,"Starting balance locked",
-                "The account has trading history. Starting balance cannot be changed without corrupting the challenge's historical P/L. "
-                "Keep the original balance for this challenge.")
+        if self.store.list_trades(limit=1) and (
+            p.starting_balance!=previous.starting_balance or p.reset_timezone!=previous.reset_timezone
+        ):
+            QMessageBox.warning(self,"Challenge basis locked",
+                "The account has trading history. Starting balance and daily-reset timezone are locked for this challenge "
+                "so its historical P/L and daily-loss baseline remain consistent.")
             self.start.setValue(previous.starting_balance)
+            self.reset_tz.setCurrentText(previous.reset_timezone)
             return
         self.profile=p; self.store.set_setting("risk_profile",p.to_dict())
         if (p.starting_balance!=previous.starting_balance or p.reset_timezone!=previous.reset_timezone):
