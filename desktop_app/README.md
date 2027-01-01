@@ -11,15 +11,31 @@ py -3.11 -m venv .venv
 .venv\Scripts\activate
 python -m pip install --upgrade pip
 pip install -r desktop_app/requirements.txt
+pip install -r desktop_app/requirements-mt5.txt
 python -m desktop_app.app
 ```
 
-Or double-click `desktop_app/run_windows.bat`.
+Or double-click `desktop_app/run_windows.bat` for the standard desktop app. The MT5 bridge is optional and Windows-only.
+
+## Connect a broker or prop-firm MT5 account
+
+1. Install and open the official MetaTrader 5 desktop terminal from your broker or prop firm.
+2. Log in to the account inside MT5 once and confirm the exact server name and symbols in Market Watch.
+3. In AI Trading Desk, open **Settings & data** and enter the MT5 login, trading password and exact server name.
+4. Edit **Broker symbol map** so the left side is the app's symbol and the right side is the exact broker symbol. Example: `EURUSD=X:EURUSD.a`.
+5. Click **Connect MT5**. Select **MT5 · live** as the data source. Live bid/ask, candles and account positions update in the background.
+
+The password is held in memory for the active connection only; it is not written to the app's SQLite settings. The initial MT5 integration is read-only: it does not submit, modify or close broker orders. The local paper account remains separate.
+
+MT5 account balances and equity are shown in the prop-challenge monitor. Set the profile starting balance and limits in the same currency as the connected account. Minimum trading-day history is not yet synchronized from MT5, so that condition is treated conservatively as pending.
+
+If your prop firm uses cTrader or its own platform rather than MT5, this connector will not work for that account. A separate connector is required.
 
 ## Included
 
 - Reworked dark terminal interface with a compact live connection header, sharper typography, higher-contrast panels and streamlined data controls.
-- Optional Windows MetaTrader 5 bridge for live bid/ask quotes, OHLC candles, account equity/balance/margin and broker/prop-firm open-position monitoring. Credentials are not written to the app database.
+- Optional Windows MetaTrader 5 bridge for live bid/ask quotes, current and higher-timeframe OHLC candles, account equity/balance/margin and broker/prop-firm open-position monitoring. Credentials are not written to the app database.
+- Parallel watchlist analysis and lazy page refreshes to reduce interface stalls and unnecessary table redraws.
 - Custom OHLC candlestick chart with EMA 20 and EMA 50 overlays.
 - Existing repository indicator, structure, ICT-style approximation and weighted confluence analysis.
 - Higher-timeframe EMA confirmation when enabled in project settings.
