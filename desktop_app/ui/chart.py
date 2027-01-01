@@ -58,3 +58,28 @@ class CandleChart(QWidget):
             p.setPen(QPen(color,2)); p.drawLine(r.left()+i*85,r.bottom()+20,r.left()+i*85+18,r.bottom()+20)
             p.setPen(QColor("#8795ad")); p.drawText(r.left()+i*85+24,r.bottom()+24,label)
         p.setPen(QColor("#6f7f99")); p.drawText(r.right()-100,r.bottom()+24,f"{n} candles")
+
+class EquityCurve(QWidget):
+    """Compact equity curve chart for historical simulations."""
+    def __init__(self,parent=None):
+        super().__init__(parent); self.values=[]; self.setMinimumHeight(210)
+    def set_values(self,values):
+        self.values=[float(v) for v in values]; self.update()
+    def paintEvent(self,event):
+        p=QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(),QColor("#0e1729"))
+        r=self.rect().adjusted(54,15,-18,-25)
+        if len(self.values)<2:
+            p.setPen(QColor("#8996ad")); p.drawText(r,Qt.AlignmentFlag.AlignCenter,"Run a backtest to view the equity curve"); return
+        lo=min(self.values); hi=max(self.values); pad=max((hi-lo)*.12,abs(hi)*.001,1e-8); lo-=pad; hi+=pad; span=hi-lo
+        p.setPen(QPen(QColor("#24314b"),1))
+        for i in range(5):
+            yy=int(r.top()+i*r.height()/4); val=hi-i*span/4
+            p.drawLine(r.left(),yy,r.right(),yy); p.setPen(QColor("#8795ad")); p.drawText(3,yy+4,f"{val:,.0f}"); p.setPen(QPen(QColor("#24314b"),1))
+        pts=[]
+        for i,value in enumerate(self.values):
+            x=int(r.left()+i*r.width()/(len(self.values)-1)); y=int(r.bottom()-(value-lo)/span*r.height()); pts.append((x,y))
+        p.setPen(QPen(QColor("#5c8cff"),2))
+        for a,b in zip(pts,pts[1:]):p.drawLine(a[0],a[1],b[0],b[1])
+        p.setPen(QColor("#9baac2")); p.drawText(r.left(),r.bottom()+18,f"{self.values[0]:,.2f}")
+        p.drawText(r.right()-90,r.bottom()+18,f"{self.values[-1]:,.2f}")
