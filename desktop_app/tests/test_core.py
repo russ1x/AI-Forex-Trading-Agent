@@ -17,19 +17,27 @@ def test_risk_blocks_daily_loss():
     result=evaluate_account(p,9400,9400,10000,10000)
     assert not result["allowed"] and "Daily loss limit reached; new entries are blocked." in result["reasons"]
 
-def test_trailing_floor():
+def test_drawdown_floors():
     p=RiskProfile(drawdown_mode="trailing",max_loss_pct=10)
-    result=evaluate_account(p,12000,12000,12000,12000)
-    assert result["max_floor"]==10800
-
-def test_static_floor_does_not_move_with_peak():
-    p=RiskProfile(drawdown_mode="static",max_loss_pct=10)
+    assert evaluate_account(p,12000,12000,12000,12000)["max_floor"]==10800
+    p.drawdown_mode="static"
     assert evaluate_account(p,12000,12000,12000,12000)["max_floor"]==9000
 
-def test_position_size():
+def test_profit_target_and_position_limit():
+    p=RiskProfile(starting_balance=10000,profit_target_pct=10,max_positions=1)
+    assert not evaluate_account(p,11000,11000,10000,11000)["allowed"]
+    assert "Maximum open positions reached." in evaluate_account(p,10000,10000,10000,10000,1)["reasons"]
+
+def test_position_size_precision_and_lot_step():
     result=position_size(10000,.5,1.1,1.095)
-    assert result["risk_cash"]==50
-    assert result["quantity"]==pytest.approx(10000)
+    assert result["risk_cash"]==50 and result["quantity"]==pytest.approx(10000)
+    assert position_size(10000,.5,1.1,1.095,quantity_step=1000,minimum_quantity=1000)["quantity"]==10000
+
+def test_contract_sizing_and_conversion():
+    result=position_size(10000,.5,5000,4990,point_value=50,quantity_step=1,minimum_quantity=1)
+    assert result["risk_cash"]==50 and result["quantity"]==1
+    jpy=position_size(10000,.5,150,149,quote_to_account_rate=1/150,quantity_step=1000,minimum_quantity=1000)
+    assert jpy["quantity"]==15000
 
 def test_pnl_long_short():
     assert trade_pnl("BUY",100,1.1,1.11)==pytest.approx(1)
@@ -37,12 +45,11 @@ def test_pnl_long_short():
 
 def test_invalid_profile_rejected():
     with pytest.raises(ValueError): RiskProfile(starting_balance=-1).validate()
-    with pytest.raises(ValueError): RiskProfile(drawdown_mode="random").validate()
+    with pytest.raises(ValueError): RiskProfile(drawdown_mode="invalid").validate()
 
 def test_storage_roundtrip_and_close():
     with tempfile.TemporaryDirectory() as d:
-        s=Store(Path(d)/"test.db")
-        s.set_setting("profile",{"balance":123})
+        s=Store(Path(d)/"test.db"); s.set_setting("profile",{"balance":123})
         assert s.get_setting("profile")=={"balance":123}
         trade=s.open_trade("EURUSD=X","BUY",1000,1.1,1.09,1.12)
         assert s.list_trades(status="OPEN")[0]["id"]==trade
@@ -57,3 +64,10 @@ def test_automatic_stop_target_and_conservative_intrabar():
         closed=s.mark_symbol("EURUSD=X",1.115,low=1.085,high=1.125)
         assert closed[0]["id"]==tid and closed[0]["reason"]=="STOP"
         assert s.list_trades()[0]["status"]=="CLOSED"
+
+def test_quote_currency_conversion_is_used():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"test.db")
+        tid=s.open_trade("JPY=X","BUY",1000,150,149,152,1,1/150)
+        pnl=s.close_trade(tid,151,1/151)
+        assert pnl==pytest.approx(1000/151)
