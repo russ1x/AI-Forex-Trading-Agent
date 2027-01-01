@@ -135,7 +135,7 @@ class WatchlistScanWorker(QThread):
                 action="WAIT"; reasons.append(news_reason)
             return {"symbol":symbol,"price":analysis["price"],"rsi":analysis["rsi"],
                 "score":setup["score"],"bias":bias,"action":action,"timestamp":snap["timestamp"],
-                "mtf":mtf,"news":news.message,"reason":"\\n".join(reasons),"error":None}
+                "mtf":mtf,"news":news.message,"reason":"\n".join(reasons),"error":None}
         except Exception as exc:
             return {"symbol":symbol,"error":str(exc)}
 
@@ -588,6 +588,9 @@ class MainWindow(QMainWindow):
         if self.mt5_worker and not self.mt5_worker.isRunning():
             self.mt5_connect_button.setEnabled(True); self.mt5_connect_button.setText("Connect MT5")
             self.mt5_disconnect_button.setEnabled(False)
+            if self.mt5_account is None:
+                self.connection_badge.setText("●  PAPER · LOCAL")
+                self.header_clock.setText("LIVE FEED OFF")
 
     def closeEvent(self,event):
         if self.mt5_worker and self.mt5_worker.isRunning():
@@ -963,8 +966,9 @@ class MainWindow(QMainWindow):
                 self.store.set_setting(key+"_date",today_key)
                 self.store.set_setting(key+"_day_start",account["equity"])
             day_start=float(self.store.get_setting(key+"_day_start",account["equity"]))
-            peak=max(float(self.store.get_setting(key+"_peak",account["equity"])),account["equity"])
-            self.store.set_setting(key+"_peak",peak)
+            old_peak=float(self.store.get_setting(key+"_peak",account["equity"]))
+            peak=max(old_peak,account["equity"])
+            if peak>old_peak:self.store.set_setting(key+"_peak",peak)
             m={"balance":account["balance"],"equity":account["equity"],"open_positions":len(account["positions"])}
             s=evaluate_account(self.profile,m["balance"],m["equity"],day_start,peak,m["open_positions"],0)
             today=m["equity"]-day_start; source="MT5 READ-ONLY"
