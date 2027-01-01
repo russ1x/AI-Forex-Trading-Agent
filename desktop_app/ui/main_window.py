@@ -5,11 +5,11 @@ from zoneinfo import ZoneInfo
 import csv
 import sys
 import math
-from PySide6.QtCore import Qt,QThread,Signal
+from PySide6.QtCore import Qt,QThread,Signal,QEasingCurve,QPropertyAnimation
 from PySide6.QtGui import QColor,QFont
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,
  QStackedWidget,QComboBox,QDoubleSpinBox,QSpinBox,QLineEdit,QTableWidget,QTableWidgetItem,QMessageBox,QDialog,QDialogButtonBox,
- QHeaderView,QFormLayout,QListWidget,QListWidgetItem,QAbstractItemView,QProgressBar,QFileDialog)
+ QHeaderView,QFormLayout,QListWidget,QListWidgetItem,QAbstractItemView,QProgressBar,QFileDialog,QScrollArea,QGraphicsOpacityEffect)
 from desktop_app.core.market_data import fetch_market_data,fetch_frame
 from desktop_app.core.risk import RiskProfile,evaluate_account,position_size
 from desktop_app.core.storage import Store
@@ -17,37 +17,91 @@ from desktop_app.ui.chart import CandleChart,EquityCurve
 from desktop_app.ui.mt5_worker import MT5StreamWorker
 
 STYLE = """
-QWidget{background:#0b0f14;color:#e7edf5;font-family:'Inter','Segoe UI';font-size:12px;selection-background-color:#244a78;selection-color:#ffffff}
-QMainWindow{background:#0b0f14}
-QFrame#Sidebar{background:#0d131b;border-right:1px solid #1c2733}
-QLabel#Brand{color:#f4f7fb;font-size:17px;font-weight:800;letter-spacing:1px}
-QLabel#Muted{color:#8190a2}
-QLabel#PageTitle{color:#f5f7fa;font-size:24px;font-weight:750}
-QLabel#MetricValue{color:#f5f7fa;font-size:23px;font-weight:750}
-QLabel#MetricTitle{color:#8493a5;font-size:10px;font-weight:700;letter-spacing:1px}
-QFrame#Panel{background:#111923;border:1px solid #202c39;border-radius:13px}
-QPushButton{background:#17212d;border:1px solid #2a3949;border-radius:7px;padding:9px 13px;color:#dce5ee;font-weight:600}
-QPushButton:hover{background:#202e3d;border-color:#3c5268}
-QPushButton:pressed{background:#26384a}
-QPushButton:disabled{color:#526071;background:#151c25;border-color:#202a35}
-QPushButton#Primary{background:#2767e8;border-color:#2767e8;color:white;font-weight:750}
-QPushButton#Primary:hover{background:#3779fa;border-color:#3779fa}
-QPushButton#Nav{text-align:left;background:transparent;border:0;border-radius:8px;padding:12px 13px;color:#91a0b2;font-weight:650}
-QPushButton#Nav:hover{background:#151f2a;color:#e7edf5}
-QPushButton#Nav:checked{background:#17283b;color:#ffffff;border-left:3px solid #4a8dff}
-QLineEdit,QComboBox,QDoubleSpinBox,QSpinBox,QListWidget{background:#0c131b;border:1px solid #263443;border-radius:7px;padding:8px;color:#e6edf5;selection-background-color:#2767e8}
-QLineEdit:focus,QComboBox:focus,QDoubleSpinBox:focus,QSpinBox:focus{border:1px solid #4a8dff}
-QComboBox QAbstractItemView{background:#111923;color:#e6edf5;selection-background-color:#2767e8;border:1px solid #2b3b4d}
-QTableWidget{background:#0d141c;alternate-background-color:#111b26;border:1px solid #202c39;gridline-color:#1d2935;border-radius:8px;color:#dbe4ed}
-QTableWidget::item{padding:6px;border-bottom:1px solid #1a2631}
-QTableWidget::item:selected{background:#1b3552;color:#ffffff}
-QHeaderView::section{background:#151f2a;color:#93a3b5;padding:10px 8px;border:0;border-bottom:1px solid #283646;font-size:10px;font-weight:750}
-QProgressBar{background:#0c131b;border:0;border-radius:4px;height:8px;text-align:center;color:transparent}
-QProgressBar::chunk{background:#4384f5;border-radius:4px}
-QToolTip{background:#172331;color:#f0f5fa;border:1px solid #34485c;padding:5px}
-QScrollBar:vertical{background:#0b0f14;width:9px;margin:0}
-QScrollBar::handle:vertical{background:#29394a;min-height:25px;border-radius:4px}
+QWidget{
+ background:#09111d;color:#e8eef7;
+ font-family:'Segoe UI Variable','Inter','Segoe UI';font-size:12px;
+ selection-background-color:#285b91;selection-color:#ffffff;
+}
+QMainWindow{background:#080e18}
+QFrame#Sidebar{
+ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #101b2b,stop:1 #0a1320);
+ border-right:1px solid #203047;
+}
+QLabel#Brand{color:#f5f8fd;font-size:19px;font-weight:850;letter-spacing:1px}
+QLabel#Muted{color:#8294ab}
+QLabel#PageTitle{color:#f4f7fc;font-size:25px;font-weight:800}
+QLabel#MetricValue{color:#f5f8fd;font-size:23px;font-weight:800}
+QLabel#MetricTitle{color:#8fa1b8;font-size:10px;font-weight:800;letter-spacing:1.2px}
+QFrame#Panel{
+ background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #121e2e,stop:1 #0f1927);
+ border:1px solid #26384d;border-radius:14px;
+}
+QFrame#MetricCard{
+ background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #17273a,stop:1 #101d2c);
+ border:1px solid #2a405a;border-radius:13px;
+}
+QFrame#MetricCard:hover{border:1px solid #4772a2;background:#1a2d43}
+QFrame#Topbar{
+ background:#101b2a;border:1px solid #26384d;border-radius:13px;
+}
+QPushButton{
+ background:#19283a;border:1px solid #31465f;border-radius:9px;
+ padding:9px 14px;color:#e2ebf6;font-weight:700;
+}
+QPushButton:hover{background:#223750;border-color:#52779e}
+QPushButton:pressed{background:#142235}
+QPushButton:disabled{color:#596b82;background:#121c29;border-color:#202e40}
+QPushButton#Primary{
+ background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #3685f6,stop:1 #2865d6);
+ border:1px solid #438dfb;color:white;font-weight:800;
+}
+QPushButton#Primary:hover{
+ background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #4c98ff,stop:1 #3477eb);
+ border-color:#75b1ff;
+}
+QPushButton#Nav{
+ text-align:left;background:transparent;border:1px solid transparent;
+ border-left:3px solid transparent;border-radius:9px;padding:12px 12px;
+ color:#91a4bc;font-weight:700;
+}
+QPushButton#Nav:hover{background:#17273a;color:#f0f5fc;border-color:#253b55}
+QPushButton#Nav:checked{
+ background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #1b3551,stop:1 #14263b);
+ color:#ffffff;border:1px solid #294768;border-left:3px solid #63a4ff;
+}
+QLineEdit,QComboBox,QDoubleSpinBox,QSpinBox,QListWidget{
+ background:#0c1623;border:1px solid #2a3d53;border-radius:8px;
+ padding:8px 10px;color:#e6eef8;selection-background-color:#286ed1;
+}
+QLineEdit:focus,QComboBox:focus,QDoubleSpinBox:focus,QSpinBox:focus{
+ border:1px solid #5a9af2;background:#0f1c2c;
+}
+QComboBox QAbstractItemView{
+ background:#111e2e;color:#e6eef8;selection-background-color:#286ed1;
+ border:1px solid #304760;
+}
+QTableWidget{
+ background:#0c1622;alternate-background-color:#101d2b;
+ border:1px solid #26394f;gridline-color:transparent;
+ border-radius:10px;color:#dce6f2;
+}
+QTableWidget::item{padding:8px;border-bottom:1px solid #1d2d40}
+QTableWidget::item:selected{background:#1c3b5d;color:#ffffff}
+QHeaderView::section{
+ background:#162539;color:#9db0c8;padding:11px 9px;border:0;
+ border-bottom:1px solid #31465e;font-size:10px;font-weight:800;
+}
+QProgressBar{background:#0b1521;border:1px solid #23364c;border-radius:6px;height:10px;text-align:center;color:transparent}
+QProgressBar::chunk{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #338af5,stop:1 #31c7b0);border-radius:5px}
+QScrollArea{border:0;background:transparent}
+QScrollBar:vertical{background:#0a1320;width:9px;margin:2px 0}
+QScrollBar::handle:vertical{background:#314963;min-height:28px;border-radius:4px}
+QScrollBar::handle:vertical:hover{background:#4c6c8e}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
+QScrollBar:horizontal{background:#0a1320;height:9px;margin:0 2px}
+QScrollBar::handle:horizontal{background:#314963;min-width:28px;border-radius:4px}
+QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0}
+QToolTip{background:#1a2a3c;color:#f1f6fc;border:1px solid #3c5878;padding:6px;border-radius:5px}
 """
 
 DEFAULT_WATCHLIST=["EURUSD=X","GBPUSD=X","JPY=X","GC=F","CL=F","ES=F","NQ=F","BTC-USD","ETH-USD","SOL-USD"]
@@ -161,11 +215,40 @@ class BacktestWorker(QThread):
             from backtesting.engine import run_signal_backtest
             c=self.config
             frame=fetch_frame(c["symbol"],c["timeframe"])
+            minimum=max(c["slow"]+8,30)
+            if len(frame)<minimum:
+                raise ValueError(
+                    f"Only {len(frame)} candles were returned. At least {minimum} are required "
+                    "for the selected slow EMA and a meaningful 70/30 hold-out test."
+                )
             signals=ema_crossover_signals(frame,c["fast"],c["slow"])
-            result=run_signal_backtest(frame,signals,starting_cash=c["cash"],fee_bps=c["fee"],
+            split=int(len(frame)*0.70)
+            if split<=c["slow"] or len(frame)-split<3:
+                raise ValueError("Not enough candles for a chronological training and validation split.")
+            args=dict(starting_cash=c["cash"],fee_bps=c["fee"],
                 slippage_bps=c["slippage"],spread_bps=c["spread"],exposure_fraction=c["exposure"],
                 stop_loss_pct=c["stop"]/100 if c["stop"]>0 else None,
                 take_profit_pct=c["target"]/100 if c["target"]>0 else None)
+            result=run_signal_backtest(frame,signals,**args)
+            in_sample=run_signal_backtest(frame.iloc[:split],signals.iloc[:split],**args)
+            # Keep the last training candle as the signal context. The first
+            # out-of-sample order can only fill at the following candle open.
+            validation_frame=frame.iloc[split-1:]
+            validation_signals=signals.iloc[split-1:]
+            validation=run_signal_backtest(validation_frame,validation_signals,**args)
+            def compact(item):
+                return {key:item[key] for key in (
+                    "starting_cash","ending_equity","total_return_pct","max_drawdown_pct",
+                    "trades_count","winning_trades","losing_trades","win_rate_pct",
+                    "profit_factor","total_fees","average_trade_pnl","max_drawdown_cash"
+                )}
+            result["in_sample"]=compact(in_sample)
+            result["validation"]=compact(validation)
+            result["training_start"]=str(frame.index[0])
+            result["training_end"]=str(frame.index[split-1])
+            result["validation_start"]=str(frame.index[split])
+            result["total_bars"]=len(frame)
+            result["split_index"]=split
             result["equity_curve"]=result["equity_curve"].tolist()
             result["trades"]=result["trades"][-100:]
             self.completed.emit(result,None)
@@ -191,7 +274,7 @@ class PositionRefreshWorker(QThread):
 
 class MetricCard(QFrame):
     def __init__(self,title):
-        super().__init__(); self.setObjectName("Panel"); self.setMinimumHeight(82)
+        super().__init__(); self.setObjectName("MetricCard"); self.setMinimumHeight(94)
         v=QVBoxLayout(self); v.setContentsMargins(14,10,14,10); v.setSpacing(4)
         self.t=QLabel(title.upper()); self.t.setObjectName("MetricTitle"); v.addWidget(self.t)
         self.val=QLabel("—"); self.val.setObjectName("MetricValue"); v.addWidget(self.val)
@@ -258,7 +341,9 @@ class MainWindow(QMainWindow):
     def table(self,headers):
         t=QTableWidget(0,len(headers)); t.setHorizontalHeaderLabels(headers)
         t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        t.verticalHeader().setVisible(False); t.setAlternatingRowColors(True)
+        t.verticalHeader().setVisible(False); t.verticalHeader().setDefaultSectionSize(36)
+        t.setAlternatingRowColors(True); t.setShowGrid(False); t.setWordWrap(False)
+        t.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -268,7 +353,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); outer=QHBoxLayout(root); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
         side=QFrame(); side.setObjectName("Sidebar"); side.setFixedWidth(210); sv=QVBoxLayout(side); sv.setContentsMargins(15,23,15,15)
         brand=QLabel("◈  AI TRADING"); brand.setObjectName("Brand"); sv.addWidget(brand)
-        tag=QLabel("MARKETS  /  RISK  /  EXECUTION"); tag.setObjectName("Muted"); tag.setStyleSheet("font-size:9px"); sv.addWidget(tag); sv.addSpacing(24)
+        tag=QLabel("RESEARCH  ·  RISK  ·  JOURNAL"); tag.setObjectName("Muted"); tag.setStyleSheet("font-size:9px;font-weight:800;letter-spacing:1px"); sv.addWidget(tag); sv.addSpacing(26)
         self.stack=QStackedWidget(); self.nav=[]
         for label,i in [("⌂   Dashboard",0),("◫   Markets",1),("▤   Positions",2),("◎   Prop challenge",3),("≡   Journal",4),("◴   Backtesting",5),("⚙   Connections",6)]:
             b=QPushButton(label); b.setObjectName("Nav"); b.setCheckable(True); b.clicked.connect(lambda checked=False,n=i:self.navigate(n))
@@ -277,16 +362,26 @@ class MainWindow(QMainWindow):
         safe=QLabel("● PAPER ENVIRONMENT"); safe.setStyleSheet("color:#65d7a9;font-size:11px;font-weight:700"); sv.addWidget(safe)
         foot=QLabel("No live broker connection\nNo live orders can be sent"); foot.setObjectName("Muted"); sv.addWidget(foot)
         outer.addWidget(side)
-        content=QWidget(); cv=QVBoxLayout(content); cv.setContentsMargins(24,19,24,16); cv.setSpacing(14)
-        head=QHBoxLayout(); self.page_title=QLabel("Overview"); self.page_title.setObjectName("PageTitle"); head.addWidget(self.page_title); head.addStretch()
+        content=QWidget(); cv=QVBoxLayout(content); cv.setContentsMargins(26,21,26,18); cv.setSpacing(15)
+        topbar=QFrame(); topbar.setObjectName("Topbar")
+        head=QHBoxLayout(topbar); head.setContentsMargins(16,10,16,10); head.setSpacing(14)
+        self.page_title=QLabel("Overview"); self.page_title.setObjectName("PageTitle"); head.addWidget(self.page_title); head.addStretch()
         self.connection_badge=QLabel("●  PAPER · LOCAL"); self.connection_badge.setStyleSheet("color:#77dcb4;background:#10251f;padding:8px 12px;border-radius:8px;font-size:10px;font-weight:800"); head.addWidget(self.connection_badge)
         self.mt5_equity_label=QLabel(""); self.mt5_equity_label.setObjectName("Muted"); head.addWidget(self.mt5_equity_label)
         self.header_clock=QLabel("LIVE FEED OFF"); self.header_clock.setObjectName("Muted"); head.addWidget(self.header_clock); cv.addLayout(head)
         self.pages=[self.make_overview(),self.make_markets(),self.make_positions(),self.make_challenge(),self.make_journal(),self.make_backtesting(),self.make_settings()]
-        for p in self.pages:self.stack.addWidget(p)
+        self.page_containers=[]
+        for page in self.pages:
+            scroll=QScrollArea(); scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setWidget(page)
+            self.page_containers.append(scroll); self.stack.addWidget(scroll)
         cv.addWidget(self.stack,1)
         self.footer=QLabel("Ready · Market data is fetched only when requested."); self.footer.setObjectName("Muted"); cv.addWidget(self.footer)
-        outer.addWidget(content,1); self.setCentralWidget(root); self.setStyleSheet(STYLE); self.navigate(0)
+        outer.addWidget(content,1); self.setCentralWidget(root); self.setStyleSheet(STYLE)
+        self.page_animation=None; self.page_effect=None; self.page_animated_widget=None
+        self.navigate(0)
 
     def make_overview(self):
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0); v.setSpacing(12)
@@ -413,8 +508,8 @@ class MainWindow(QMainWindow):
         v.addWidget(p); return page
 
     def make_backtesting(self):
-        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0); v.setSpacing(12)
-        p,pv=self.panel("Historical strategy test","Uses the repository OHLC backtesting engine. EMA crossover signals execute at the next bar open.")
+        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0); v.setSpacing(13)
+        p,pv=self.panel("Backtest lab","EMA trend-following benchmark · signals are generated from closed candles and filled at the next bar open.")
         form=QFormLayout()
         self.bt_symbol=QComboBox(); self.bt_symbol.addItems(self.watchlist)
         self.bt_tf=QComboBox(); self.bt_tf.addItems(["15m","1h","4h","1d"]); self.bt_tf.setCurrentText("1h")
@@ -427,21 +522,33 @@ class MainWindow(QMainWindow):
         self.bt_exposure=QDoubleSpinBox(); self.bt_exposure.setRange(1,100); self.bt_exposure.setDecimals(1); self.bt_exposure.setValue(50)
         self.bt_stop=QDoubleSpinBox(); self.bt_stop.setRange(0,50); self.bt_stop.setDecimals(2); self.bt_stop.setValue(.5)
         self.bt_target=QDoubleSpinBox(); self.bt_target.setRange(0,100); self.bt_target.setDecimals(2); self.bt_target.setValue(1.0)
-        for label,w in [("Instrument",self.bt_symbol),("Timeframe",self.bt_tf),("Fast EMA period",self.bt_fast),
-            ("Slow EMA period",self.bt_slow),("Starting cash (USD)",self.bt_cash),("Fee per side (bps)",self.bt_fee),
-            ("Slippage per side (bps)",self.bt_slippage),("Spread (bps)",self.bt_spread),
-            ("Exposure (% of equity)",self.bt_exposure),("Stop loss (%) · 0 disables",self.bt_stop),
-            ("Take profit (%) · 0 disables",self.bt_target)]:form.addRow(label,w)
-        pv.addLayout(form)
-        self.bt_run=QPushButton("Run historical test"); self.bt_run.setObjectName("Primary"); self.bt_run.clicked.connect(self.run_backtest); pv.addWidget(self.bt_run)
+        left=QFormLayout(); right=QFormLayout()
+        left_fields=[("Instrument",self.bt_symbol),("Timeframe",self.bt_tf),("Fast EMA",self.bt_fast),
+                     ("Slow EMA",self.bt_slow),("Starting cash (USD)",self.bt_cash)]
+        right_fields=[("Fee per side (bps)",self.bt_fee),("Slippage per side (bps)",self.bt_slippage),
+                      ("Spread (bps)",self.bt_spread),("Exposure (% of equity)",self.bt_exposure),
+                      ("Stop loss (%) · 0 disables",self.bt_stop),("Take profit (%) · 0 disables",self.bt_target)]
+        for label,w in left_fields:left.addRow(label,w)
+        for label,w in right_fields:right.addRow(label,w)
+        columns=QHBoxLayout(); columns.setSpacing(28); columns.addLayout(left,1); columns.addLayout(right,1)
+        pv.addLayout(columns)
+        self.bt_run=QPushButton("Run backtest"); self.bt_run.setObjectName("Primary")
+        self.bt_run.clicked.connect(self.run_backtest); pv.addWidget(self.bt_run)
         v.addWidget(p)
+        caption=QLabel("FULL HISTORY · research summary")
+        caption.setStyleSheet("color:#8fa4be;font-size:10px;font-weight:850;letter-spacing:1.2px;padding:2px 1px")
+        v.addWidget(caption)
         summary=QHBoxLayout(); self.bt_cards=[]
         for name in ["Net return","Max drawdown","Trades","Win rate","Profit factor"]:
             card=MetricCard(name); self.bt_cards.append(card); summary.addWidget(card)
         v.addLayout(summary)
-        chart,cv=self.panel("Equity curve","Simulated account equity through the tested bars")
+        validation,vl=self.panel("Out-of-sample validation · final 30%","Chronological hold-out. The strategy is not re-optimized on this period; training and validation each start from the configured cash balance.")
+        self.bt_validation=QLabel("Run a test to compare the first 70% of history with the untouched final 30%.")
+        self.bt_validation.setWordWrap(True); self.bt_validation.setStyleSheet("color:#c4d1e1;font-size:12px;line-height:1.5")
+        vl.addWidget(self.bt_validation); v.addWidget(validation)
+        chart,cv=self.panel("Equity curve","Full-history simulated equity at each bar close.")
         self.bt_chart=EquityCurve(); cv.addWidget(self.bt_chart); v.addWidget(chart,2)
-        trades,tv=self.panel("Backtest trades","Most recent completed trades from this run")
+        trades,tv=self.panel("Trade ledger · latest 100","Individual simulated fills with modeled costs.")
         self.bt_table=self.table(["Direction","Entry","Exit","Units","Net P/L","Exit reason"])
         tv.addWidget(self.bt_table,1); v.addWidget(trades,2)
         self.bt_status=QLabel("No backtest has been run. Historical results do not predict future performance.")
@@ -642,9 +749,29 @@ class MainWindow(QMainWindow):
         event.accept()
 
     def navigate(self,i):
-        self.stack.setCurrentIndex(i); names=["Dashboard","Markets","Positions","Prop challenge","Journal","Backtesting","Connections"]
+        if not 0 <= i < self.stack.count():
+            return
+        if self.page_animation and self.page_animation.state()==QPropertyAnimation.State.Running:
+            self.page_animation.stop()
+        if self.page_animated_widget is not None:
+            self.page_animated_widget.setGraphicsEffect(None)
+        target=self.page_containers[i]
+        self.stack.setCurrentIndex(i)
+        effect=QGraphicsOpacityEffect(target); effect.setOpacity(0.72); target.setGraphicsEffect(effect)
+        animation=QPropertyAnimation(effect,b"opacity",self)
+        animation.setDuration(155)
+        animation.setStartValue(0.72); animation.setEndValue(1.0)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        def finish():
+            if self.page_animated_widget is target:
+                target.setGraphicsEffect(None)
+                self.page_animated_widget=None; self.page_effect=None; self.page_animation=None
+        animation.finished.connect(finish)
+        self.page_effect=effect; self.page_animation=animation; self.page_animated_widget=target
+        animation.start()
+        names=["Dashboard","Markets","Positions","Prop challenge","Journal","Backtesting","Connections"]
         self.page_title.setText(names[i])
-        for j,b in enumerate(self.nav):b.setChecked(i==j)
+        for j,b in enumerate(self.nav): b.setChecked(i==j)
         if i==0:self.refresh_overview()
         elif i==2:
             self.refresh_positions()
@@ -661,28 +788,46 @@ class MainWindow(QMainWindow):
             "fast":self.bt_fast.value(),"slow":self.bt_slow.value(),"cash":self.bt_cash.value(),
             "fee":self.bt_fee.value(),"slippage":self.bt_slippage.value(),"spread":self.bt_spread.value(),
             "exposure":self.bt_exposure.value()/100,"stop":self.bt_stop.value(),"target":self.bt_target.value()}
-        self.bt_run.setEnabled(False); self.bt_run.setText("Running…")
-        self.bt_status.setText("Downloading OHLC history and running next-bar simulation…")
+        self.bt_run.setEnabled(False); self.bt_run.setText("Testing…")
+        self.bt_status.setText("Loading historical OHLC data, calculating closed-bar EMA signals, then testing the 70/30 chronological split…")
         self.bt_worker=BacktestWorker(config); self.bt_worker.completed.connect(self.backtest_complete); self.bt_worker.start()
 
     def backtest_complete(self,result,error):
-        self.bt_run.setEnabled(True); self.bt_run.setText("Run historical test")
+        self.bt_run.setEnabled(True); self.bt_run.setText("Run backtest")
         if error:
-            self.bt_status.setText("Backtest failed: "+error); QMessageBox.warning(self,"Backtest failed",error); return
+            self.bt_status.setText("Backtest failed: "+error)
+            QMessageBox.warning(self,"Backtest failed",error); return
         pf=result["profit_factor"]
-        self.bt_cards[0].set_value(f'{result["total_return_pct"]:+.2f}%',"Net of modeled costs",
+        self.bt_cards[0].set_value(f'{result["total_return_pct"]:+.2f}%',"Full-history net return",
             "#58d3a1" if result["total_return_pct"]>=0 else "#f07883")
-        self.bt_cards[1].set_value(f'{result["max_drawdown_pct"]:.2f}%',"Peak-to-trough")
-        self.bt_cards[2].set_value(str(result["trades_count"]),f'{result["winning_trades"]} wins · {result["losing_trades"]} losses')
-        self.bt_cards[3].set_value(f'{result["win_rate_pct"]:.1f}%',"Winning trades")
+        self.bt_cards[1].set_value(f'{result["max_drawdown_pct"]:.2f}%',"Close-to-close peak drawdown")
+        self.bt_cards[2].set_value(str(result["trades_count"]),
+            f'{result["winning_trades"]} wins · {result["losing_trades"]} losses')
+        self.bt_cards[3].set_value(f'{result["win_rate_pct"]:.1f}%',"Winning closed trades")
         self.bt_cards[4].set_value("∞" if pf==float("inf") else f"{pf:.2f}","Gross profit / gross loss")
         self.bt_chart.set_values(result["equity_curve"])
+        def line(label,item):
+            factor=item["profit_factor"]
+            pf_text="∞" if factor==float("inf") else f"{factor:.2f}"
+            return (f"{label}  ·  Return {item['total_return_pct']:+.2f}%  ·  "
+                    f"Drawdown {item['max_drawdown_pct']:.2f}%  ·  Trades {item['trades_count']}  ·  "
+                    f"Win rate {item['win_rate_pct']:.1f}%  ·  PF {pf_text}  ·  "
+                    f"Avg trade USD {item['average_trade_pnl']:+,.2f}  ·  Costs USD {item['total_fees']:,.2f}")
+        train=line("TRAINING · first 70%",result["in_sample"])
+        valid=line("OUT-OF-SAMPLE · final 30%",result["validation"])
+        self.bt_validation.setText(train+"\n\n"+valid+
+            f"\n\nTraining window: {result['training_start']} → {result['training_end']}"+
+            f"\nValidation begins: {result['validation_start']}")
         rows=result["trades"]; self.bt_table.setRowCount(len(rows))
         for i,t in enumerate(rows):
             vals=[t["direction"],f'{t["entry_price"]:.6f}',f'{t["exit_price"]:.6f}',f'{t["units"]:.4f}',
                 f'USD {t["net_pnl"]:+,.2f}',t["exit_reason"]]
             for j,x in enumerate(vals):self.bt_table.setItem(i,j,QTableWidgetItem(str(x)))
-        self.bt_status.setText(f'Backtest complete · {result["bars"]} bars · start USD {result["starting_cash"]:,.2f} · end USD {result["ending_equity"]:,.2f}. {result["note"]}')
+        self.bt_status.setText(
+            f'Completed · {result["total_bars"]:,} candles · {result["start_time"]} → {result["end_time"]} · '
+            f'start USD {result["starting_cash"]:,.2f} · end USD {result["ending_equity"]:,.2f} · '
+            f'modeled costs USD {result["total_fees"]:,.2f}. {result["note"]}'
+        )
 
     def fetch_selected(self):
         if self.worker and self.worker.isRunning():return
