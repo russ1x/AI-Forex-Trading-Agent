@@ -204,3 +204,49 @@ def test_account_metrics_ignore_legacy_non_finite_trade_values():
         assert metrics["closed_trades"]==1
         assert all(__import__("math").isfinite(metrics[k]) for k in
                    ("starting_balance","realized_pnl","unrealized_pnl","balance","equity"))
+
+
+def test_backtester_rejects_non_finite_inputs():
+    import pandas as pd
+    from backtesting.engine import run_signal_backtest
+    index = pd.date_range("2025-01-01", periods=4, freq="h", tz="UTC")
+    frame = pd.DataFrame({
+        "Open": [10.0, 10.5, 11.0, 12.0],
+        "High": [10.5, 11.0, 12.0, 13.0],
+        "Low": [9.5, 10.0, 10.5, 11.5],
+        "Close": [10.0, 10.8, 11.5, 12.8],
+    }, index=index)
+    signals = pd.Series([0, 1, 1, 1], index=index)
+    with pytest.raises(ValueError, match="starting_cash"):
+        run_signal_backtest(frame, signals, starting_cash=float("nan"))
+    with pytest.raises(ValueError, match="fee_bps"):
+        run_signal_backtest(frame, signals, fee_bps=float("inf"))
+    with pytest.raises(ValueError, match="exposure_fraction"):
+        run_signal_backtest(frame, signals, exposure_fraction=float("nan"))
+
+
+def test_backtester_uses_previous_bar_signal_and_reports_risk_metrics():
+    import pandas as pd
+    from backtesting.engine import run_signal_backtest
+    index = pd.date_range("2025-01-01", periods=4, freq="h", tz="UTC")
+    frame = pd.DataFrame({
+        "Open": [10.0, 10.5, 11.0, 12.0],
+        "High": [10.5, 11.0, 12.0, 13.0],
+        "Low": [9.5, 10.0, 10.5, 11.5],
+        "Close": [10.0, 10.8, 11.5, 12.8],
+    }, index=index)
+    signals = pd.Series([0, 1, 1, 1], index=index)
+    result = run_signal_backtest(
+        frame, signals, starting_cash=10000, fee_bps=0,
+        slippage_bps=0, spread_bps=0, exposure_fraction=0.5,
+    )
+    assert result["trades_count"] == 1
+    assert result["trades"][0]["entry_price"] == pytest.approx(11.0)
+    assert result["trades"][0]["exit_reason"] == "end_of_test"
+    assert result["ending_equity"] > result["starting_cash"]
+    assert result["average_trade_pnl"] == pytest.approx(result["trades"][0]["net_pnl"])
+    assert result["average_win"] == pytest.approx(result["trades"][0]["net_pnl"])
+    assert result["average_loss"] == 0
+    assert result["max_consecutive_losses"] == 0
+    assert result["start_time"] == str(index[0])
+    assert result["end_time"] == str(index[-1])
