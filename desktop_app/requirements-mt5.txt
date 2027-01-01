@@ -1,0 +1,2 @@
+# Optional Windows-only bridge. Install alongside desktop_app/requirements.txt.
+MetaTrader5>=5.0.45
