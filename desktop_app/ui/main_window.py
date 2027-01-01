@@ -69,6 +69,46 @@ class MarketWorker(QThread):
                 "bias":bias,"action":action,"reasons":reasons,"mtf":mtf,"news":status.message},None)
         except Exception as exc:self.completed.emit(None,str(exc))
 
+class WatchlistScanWorker(QThread):
+    progress=Signal(int,int,str)
+    completed=Signal(object)
+    def __init__(self,symbols,timeframe="15m"):
+        super().__init__(); self.symbols=list(symbols); self.timeframe=timeframe
+
+    def run(self):
+        from analysis.engine import analyze_market
+        from strategies.confluence import score_setup
+        from news.provider import NewsProvider
+        from news.filter import news_allows_trade
+        from config import settings
+        results=[]; total=len(self.symbols)
+        for index,symbol in enumerate(self.symbols,1):
+            try:
+                snap=fetch_market_data(symbol,self.timeframe)
+                analysis=analyze_market(snap["frame"]); setup=score_setup(analysis)
+                bias=setup["direction"]; action=bias; reasons=list(setup["reasons"]); mtf="Not required"
+                if bias in {"LONG","SHORT"} and settings.REQUIRE_MULTI_TIMEFRAME_CONFIRMATION:
+                    try:
+                        one=analyze_market(fetch_frame(symbol,settings.CONFIRMATION_TIMEFRAME))
+                        four=analyze_market(fetch_frame(symbol,settings.TREND_TIMEFRAME))
+                        expected="BULLISH" if bias=="LONG" else "BEARISH"
+                        mtf=f"1h {one['ema_trend']} · 4h {four['ema_trend']}"
+                        if one["ema_trend"]!=expected or four["ema_trend"]!=expected:
+                            action="WAIT"; reasons.append("Higher-timeframe EMA alignment does not confirm.")
+                    except Exception as exc:
+                        action="WAIT"; mtf="Unavailable"; reasons.append(f"Higher-timeframe data unavailable: {exc}")
+                news=NewsProvider().get_status(symbol)
+                news_ok,news_reason=news_allows_trade(news)
+                if not news_ok:
+                    action="WAIT"; reasons.append(news_reason)
+                results.append({"symbol":symbol,"price":analysis["price"],"rsi":analysis["rsi"],
+                    "score":setup["score"],"bias":bias,"action":action,"timestamp":snap["timestamp"],
+                    "mtf":mtf,"news":news.message,"reason":"\n".join(reasons),"error":None})
+            except Exception as exc:
+                results.append({"symbol":symbol,"error":str(exc)})
+            self.progress.emit(index,total,symbol)
+        self.completed.emit(results)
+
 class BacktestWorker(QThread):
     completed=Signal(object,object)
     def __init__(self,config):
@@ -107,7 +147,7 @@ class MainWindow(QMainWindow):
         self.store=Store(); self.profile=self.load_profile()
         self.watchlist=self.store.get_setting("watchlist",DEFAULT_WATCHLIST)
         if not isinstance(self.watchlist,list): self.watchlist=list(DEFAULT_WATCHLIST)
-        self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None; self.bt_worker=None
+        self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None; self.bt_worker=None; self.scan_worker=None
         self.initialize_day(); self.build_ui(); self.refresh_all()
 
     def load_profile(self):
@@ -214,18 +254,25 @@ class MainWindow(QMainWindow):
         page=QWidget(); h=QHBoxLayout(page); h.setContentsMargins(0,0,0,0)
         left,lv=self.panel("Watchlist","Add Yahoo Finance symbols or choose a saved instrument.")
         self.watch=QListWidget()
-        for s in self.watchlist:self.watch.addItem(f"{LABELS.get(s,s)} · {s}")
+        for symbol in self.watchlist:self.watch.addItem(f"{LABELS.get(symbol,symbol)} · {symbol}")
         self.watch.currentRowChanged.connect(self.watch_selected); lv.addWidget(self.watch,1)
         self.symbol_entry=QLineEdit(); self.symbol_entry.setPlaceholderText("Add symbol, e.g. EURUSD=X"); lv.addWidget(self.symbol_entry)
-        buttons=QHBoxLayout(); add=QPushButton("Add"); add.clicked.connect(self.add_watch); rem=QPushButton("Remove"); rem.clicked.connect(self.remove_watch)
+        buttons=QHBoxLayout(); add=QPushButton("Add"); add.clicked.connect(self.add_watch)
+        rem=QPushButton("Remove"); rem.clicked.connect(self.remove_watch)
         buttons.addWidget(add); buttons.addWidget(rem); lv.addLayout(buttons); h.addWidget(left,1)
-        right,rv=self.panel("Market universe","Select a market and launch analysis on the overview page.")
-        self.market_table=self.table(["Symbol","Market","Data source"])
-        for s in self.watchlist:self.add_market_row(s)
+        right,rv=self.panel("Live watchlist scan","Sequential background scan using the existing analysis engine and fail-closed safety gates.")
+        self.market_table=self.table(["Symbol","Description","Asset","Last price","RSI 14","Points","Bias","Action"])
+        for symbol in self.watchlist:self.add_market_row(symbol)
         rv.addWidget(self.market_table,1)
-        analyse=QPushButton("Analyse selected"); analyse.setObjectName("Primary"); analyse.clicked.connect(self.analyse_selected); rv.addWidget(analyse)
-        note=QLabel("Yahoo data may be delayed, incomplete or rate-limited. Futures contract data and point values must be verified."); note.setWordWrap(True); note.setObjectName("Muted"); rv.addWidget(note)
-        h.addWidget(right,2); return page
+        controls=QHBoxLayout()
+        self.scan_button=QPushButton("Scan watchlist"); self.scan_button.setObjectName("Primary"); self.scan_button.clicked.connect(self.scan_watchlist)
+        analyse=QPushButton("Analyse selected"); analyse.clicked.connect(self.analyse_selected)
+        controls.addWidget(self.scan_button); controls.addStretch(); controls.addWidget(analyse); rv.addLayout(controls)
+        self.scan_status=QLabel("No scan run yet. Scanning is on demand and may take several minutes for large watchlists.")
+        self.scan_status.setObjectName("Muted"); self.scan_status.setWordWrap(True); rv.addWidget(self.scan_status)
+        note=QLabel("Yahoo data can be delayed or rate-limited. LONG/SHORT are directional biases; ACTION remains WAIT when higher-timeframe or news safety gates block entry.")
+        note.setWordWrap(True); note.setObjectName("Muted"); rv.addWidget(note)
+        h.addWidget(right,3); return page
 
     def make_positions(self):
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
@@ -547,11 +594,52 @@ class MainWindow(QMainWindow):
             f"Profit target USD {s['target']:,.2f} · Peak drawdown {s['peak_drawdown_pct']:.2f}%\n\n{reasons}")
         self.progress.setValue(int(progress)); self.progress.setFormat(f"Profit-target progress · {progress:.1f}%")
 
+    def scan_watchlist(self):
+        if self.scan_worker and self.scan_worker.isRunning():return
+        if not self.watchlist:
+            QMessageBox.information(self,"Empty watchlist","Add at least one market before scanning."); return
+        self.scan_button.setEnabled(False); self.scan_button.setText("Scanning…")
+        self.scan_status.setText(f"Scanning {len(self.watchlist)} symbols on 15m data with higher-timeframe and news checks…")
+        self.scan_worker=WatchlistScanWorker(self.watchlist,"15m")
+        self.scan_worker.progress.connect(self.scan_progress)
+        self.scan_worker.completed.connect(self.scan_complete)
+        self.scan_worker.start()
+
+    def scan_progress(self,completed,total,symbol):
+        self.scan_status.setText(f"Scanning {completed}/{total} · {symbol} · request is running in background.")
+
+    def scan_complete(self,results):
+        self.scan_button.setEnabled(True); self.scan_button.setText("Scan watchlist")
+        successful=0; blocked=0; failed=0
+        row_by_symbol={self.market_table.item(i,0).text():i for i in range(self.market_table.rowCount())}
+        for result in results:
+            row=row_by_symbol.get(result["symbol"])
+            if row is None:continue
+            if result.get("error"):
+                failed+=1
+                self.market_table.setItem(row,7,QTableWidgetItem("Error"))
+                self.market_table.item(row,7).setToolTip(result["error"])
+                self.market_table.item(row,7).setForeground(QColor("#e6bd71"))
+                continue
+            successful+=1
+            if result["action"]=="WAIT":blocked+=1
+            values=[f'{result["price"]:.6f}',f'{result["rsi"]:.1f}',f'{result["score"]:.0f}/100',
+                    result["bias"],result["action"]]
+            for column,value in zip(range(3,8),values):
+                self.market_table.setItem(row,column,QTableWidgetItem(value))
+            action_item=self.market_table.item(row,7)
+            action_item.setToolTip("Higher-timeframe: "+result["mtf"]+"\nNews: "+result["news"]+"\n\n"+result["reason"])
+            color="#58d3a1" if result["action"]=="LONG" else "#f07883" if result["action"]=="SHORT" else "#e6bd71"
+            action_item.setForeground(QColor(color))
+        self.scan_status.setText(f"Scan complete · {successful} analysed · {blocked} held at WAIT by signal/safety rules · {failed} data errors. Hover an Action cell for detailed reasoning.")
+        self.footer.setText("Watchlist scan complete. A directional bias is not an instruction to trade.")
+
     def add_market_row(self,symbol):
         row=self.market_table.rowCount(); self.market_table.insertRow(row)
         from config.instruments import get_instrument_spec
         spec=get_instrument_spec(symbol); asset=spec.asset_class.title() if spec else "Custom"
-        for j,x in enumerate([symbol,LABELS.get(symbol,symbol),asset]):self.market_table.setItem(row,j,QTableWidgetItem(x))
+        values=[symbol,LABELS.get(symbol,symbol),asset,"—","—","—","—","Not scanned"]
+        for j,value in enumerate(values):self.market_table.setItem(row,j,QTableWidgetItem(str(value)))
 
     def add_watch(self):
         symbol=self.symbol_entry.text().strip().upper()
