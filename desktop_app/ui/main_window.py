@@ -2,6 +2,7 @@
 from __future__ import annotations
 from datetime import date
 import csv
+import sys
 from PySide6.QtCore import Qt,QThread,Signal
 from PySide6.QtGui import QColor,QFont
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,

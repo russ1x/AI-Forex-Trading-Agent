@@ -1,5 +1,5 @@
 """SQLite persistence for profiles, paper positions and the local journal."""
-import json, sqlite3
+import json, sqlite3, math
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -39,7 +39,8 @@ class Store:
     def open_trade(self,symbol,side,quantity,entry,stop,target,point_value=1.0,quote_to_account_rate=1.0):
         if not symbol or side not in {"BUY","SELL"}: raise ValueError("A symbol and BUY/SELL side are required.")
         values=(quantity,entry,stop,target,point_value,quote_to_account_rate)
-        if not all(isinstance(x,(int,float)) and x>0 for x in values): raise ValueError("Trade values and multipliers must be positive.")
+        if not all(isinstance(x,(int,float)) and math.isfinite(float(x)) and x>0 for x in values):
+            raise ValueError("Trade values and multipliers must be finite positive numbers.")
         if side=="BUY" and not stop<entry<target: raise ValueError("BUY requires stop < entry < target.")
         if side=="SELL" and not target<entry<stop: raise ValueError("SELL requires target < entry < stop.")
         with self.connect() as db:
@@ -47,10 +48,13 @@ class Store:
                 VALUES(?,?,?,?,?,?,?,?,?)""",(symbol,side,quantity,entry,stop,target,entry,point_value,quote_to_account_rate))
             return cur.lastrowid
 
-    def list_trades(self,status=None,limit=500):
+    def list_trades(self,status=None,limit=None):
         sql="SELECT * FROM trades"; args=[]
         if status: sql+=" WHERE status=?"; args.append(status)
-        sql+=" ORDER BY id DESC LIMIT ?"; args.append(limit)
+        sql+=" ORDER BY id DESC"
+        if limit is not None:
+            if isinstance(limit,bool) or int(limit)<1: raise ValueError("Limit must be a positive integer or None.")
+            sql+=" LIMIT ?"; args.append(int(limit))
         with self.connect() as db: return [dict(r) for r in db.execute(sql,args).fetchall()]
 
     def trades(self,limit=100):
@@ -58,7 +62,7 @@ class Store:
                 for r in self.list_trades(limit=limit)]
 
     def close_trade(self,trade_id,exit_price,quote_to_account_rate=None):
-        if exit_price<=0: raise ValueError("Exit price must be positive.")
+        if not math.isfinite(float(exit_price)) or exit_price<=0: raise ValueError("Exit price must be finite and positive.")
         with self.connect() as db:
             row=db.execute("SELECT * FROM trades WHERE id=? AND status='OPEN'",(trade_id,)).fetchone()
             if row is None: raise ValueError("Open paper trade not found.")
@@ -70,7 +74,12 @@ class Store:
             return float(pnl)
 
     def mark_symbol(self,symbol,last_price,low=None,high=None,quote_to_account_rate=None):
-        if last_price<=0: return []
+        if not math.isfinite(float(last_price)) or last_price<=0: raise ValueError("Mark price must be finite and positive.")
+        for value in (low,high):
+            if value is not None and (not math.isfinite(float(value)) or value<=0):
+                raise ValueError("Candle low/high must be finite and positive.")
+        if low is not None and high is not None and low>high:
+            raise ValueError("Candle low cannot exceed candle high.")
         closed=[]
         with self.connect() as db:
             rows=db.execute("SELECT * FROM trades WHERE symbol=? AND status='OPEN'",(symbol,)).fetchall()

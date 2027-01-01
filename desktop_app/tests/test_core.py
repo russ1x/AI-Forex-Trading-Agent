@@ -81,3 +81,21 @@ def test_ema_crossover_signal_values():
     signals=ema_crossover_signals(frame,5,20)
     assert set(signals.unique()).issubset({0,1,-1})
     assert signals.iloc[-1]==1
+
+def test_account_metrics_include_complete_history():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"history.db")
+        for _ in range(505):
+            tid=s.open_trade("EURUSD=X","BUY",1000,1.1,1.09,1.12)
+            s.close_trade(tid,1.101)
+        metrics=s.account_metrics(10000)
+        assert metrics["closed_trades"]==505
+        assert metrics["realized_pnl"]==pytest.approx(5050)
+
+def test_storage_rejects_non_finite_trade_values():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"finite.db")
+        with pytest.raises(ValueError):
+            s.open_trade("EURUSD=X","BUY",float("inf"),1.1,1.09,1.12)
+        with pytest.raises(ValueError):
+            s.close_trade(999,float("nan"))
