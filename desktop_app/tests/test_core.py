@@ -156,4 +156,4 @@ def test_closed_trade_day_counts_toward_trading_days():
         with s.connect() as db:
             db.execute("UPDATE trades SET created_at='2027-01-01 20:00:00', closed_at='2027-01-02 10:00:00' WHERE id=?",(tid,))
         assert s.trading_days("UTC")==2
-        assert s.trading_days("Asia/Tashkent")==2
+        assert s.trading_days("Asia/Tashkent")==1
