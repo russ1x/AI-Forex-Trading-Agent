@@ -250,3 +250,32 @@ def test_backtester_uses_previous_bar_signal_and_reports_risk_metrics():
     assert result["max_consecutive_losses"] == 0
     assert result["start_time"] == str(index[0])
     assert result["end_time"] == str(index[-1])
+
+
+def test_chronological_backtest_split_preserves_only_prior_signal_context():
+    import pandas as pd
+    from desktop_app.core.backtest import chronological_split
+    index = pd.date_range("2025-01-01", periods=10, freq="h", tz="UTC")
+    frame = pd.DataFrame({"Close": list(range(10))}, index=index)
+    signals = pd.Series([0, 0, 1, 1, 1, -1, -1, -1, 0, 0], index=index)
+    train, train_signals, test, test_signals, split = chronological_split(
+        frame, signals, train_fraction=0.70, minimum_train_bars=6)
+    assert split == 7
+    assert train.index[-1] == index[6]
+    assert test.index[0] == index[6]
+    assert test.index[1] == index[7]
+    assert train_signals.iloc[-1] == test_signals.iloc[0] == -1
+    assert test.index[-1] == index[-1]
+
+
+def test_ema_signal_generation_does_not_look_ahead():
+    import pandas as pd
+    from desktop_app.core.backtest import ema_crossover_signals
+    index = pd.date_range("2025-01-01", periods=100, freq="h", tz="UTC")
+    prices = [100 + i * 0.1 for i in range(100)]
+    original = pd.DataFrame({"Close": prices}, index=index)
+    altered = original.copy()
+    altered.loc[index[70]:, "Close"] = list(reversed([80 + i * 0.2 for i in range(30)]))
+    first = ema_crossover_signals(original, 5, 20)
+    second = ema_crossover_signals(altered, 5, 20)
+    assert first.iloc[:70].equals(second.iloc[:70])
