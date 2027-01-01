@@ -211,7 +211,7 @@ class BacktestWorker(QThread):
         super().__init__(); self.config=config
     def run(self):
         try:
-            from desktop_app.core.backtest import ema_crossover_signals
+            from desktop_app.core.backtest import ema_crossover_signals,chronological_split
             from backtesting.engine import run_signal_backtest
             c=self.config
             frame=fetch_frame(c["symbol"],c["timeframe"])
@@ -222,19 +222,15 @@ class BacktestWorker(QThread):
                     "for the selected slow EMA and a meaningful 70/30 hold-out test."
                 )
             signals=ema_crossover_signals(frame,c["fast"],c["slow"])
-            split=int(len(frame)*0.70)
-            if split<=c["slow"] or len(frame)-split<3:
-                raise ValueError("Not enough candles for a chronological training and validation split.")
+            train_frame,train_signals,validation_frame,validation_signals,split=chronological_split(
+                frame,signals,0.70,minimum_train_bars=c["slow"]+1,minimum_validation_bars=3)
             args=dict(starting_cash=c["cash"],fee_bps=c["fee"],
                 slippage_bps=c["slippage"],spread_bps=c["spread"],exposure_fraction=c["exposure"],
                 stop_loss_pct=c["stop"]/100 if c["stop"]>0 else None,
                 take_profit_pct=c["target"]/100 if c["target"]>0 else None)
             result=run_signal_backtest(frame,signals,**args)
-            in_sample=run_signal_backtest(frame.iloc[:split],signals.iloc[:split],**args)
-            # Keep the last training candle as the signal context. The first
-            # out-of-sample order can only fill at the following candle open.
-            validation_frame=frame.iloc[split-1:]
-            validation_signals=signals.iloc[split-1:]
+            in_sample=run_signal_backtest(train_frame,train_signals,**args)
+            # chronological_split keeps the last training candle as signal context.
             validation=run_signal_backtest(validation_frame,validation_signals,**args)
             def compact(item):
                 return {key:item[key] for key in (
@@ -244,8 +240,8 @@ class BacktestWorker(QThread):
                 )}
             result["in_sample"]=compact(in_sample)
             result["validation"]=compact(validation)
-            result["training_start"]=str(frame.index[0])
-            result["training_end"]=str(frame.index[split-1])
+            result["training_start"]=str(train_frame.index[0])
+            result["training_end"]=str(train_frame.index[-1])
             result["validation_start"]=str(frame.index[split])
             result["total_bars"]=len(frame)
             result["split_index"]=split
