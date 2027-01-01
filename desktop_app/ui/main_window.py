@@ -131,6 +131,23 @@ class BacktestWorker(QThread):
         except Exception as exc:
             self.completed.emit(None,str(exc))
 
+class PositionRefreshWorker(QThread):
+    progress=Signal(int,int,str)
+    completed=Signal(object)
+    def __init__(self,symbols):
+        super().__init__(); self.symbols=list(symbols)
+    def run(self):
+        results=[]; total=len(self.symbols)
+        for index,symbol in enumerate(self.symbols,1):
+            try:
+                snap=fetch_market_data(symbol,"15m")
+                results.append({"symbol":symbol,"bars":snap["bars"],"timestamp":snap["timestamp"],"error":None})
+            except Exception as exc:
+                results.append({"symbol":symbol,"error":str(exc)})
+            self.progress.emit(index,total,symbol)
+        self.completed.emit(results)
+
+
 class MetricCard(QFrame):
     def __init__(self,title):
         super().__init__(); self.setObjectName("Panel"); self.setMinimumHeight(82)
@@ -148,7 +165,7 @@ class MainWindow(QMainWindow):
         self.store=Store(); self.profile=self.load_profile()
         self.watchlist=self.store.get_setting("watchlist",DEFAULT_WATCHLIST)
         if not isinstance(self.watchlist,list): self.watchlist=list(DEFAULT_WATCHLIST)
-        self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None; self.bt_worker=None; self.scan_worker=None
+        self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None; self.bt_worker=None; self.scan_worker=None; self.position_worker=None
         self.initialize_day(); self.build_ui(); self.refresh_all()
 
     def load_profile(self):
@@ -278,12 +295,14 @@ class MainWindow(QMainWindow):
 
     def make_positions(self):
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
-        p,pv=self.panel("Open paper positions","Positions update when you fetch a new candle for the same symbol. Stop is assumed first if one candle touches both stop and target.")
+        p,pv=self.panel("Open paper positions","Refresh prices fetches the latest available 15-minute candle for each open symbol. If one candle touches both stop and target, the stop is assumed first.")
         self.positions=self.table(["ID","Symbol","Side","Qty","Entry","Mark","Stop","Target","Floating P/L"]); pv.addWidget(self.positions,1)
-        row=QHBoxLayout(); refresh=QPushButton("Refresh"); refresh.clicked.connect(self.refresh_all)
+        row=QHBoxLayout(); refresh=QPushButton("Refresh prices · 15m"); refresh.setObjectName("Primary")
+        self.position_refresh_button=refresh; refresh.clicked.connect(self.refresh_positions_from_market)
+        display=QPushButton("Refresh display"); display.clicked.connect(self.refresh_all)
         modify=QPushButton("Modify stop / target"); modify.clicked.connect(self.modify_position)
-        close=QPushButton("Close at last mark"); close.setObjectName("Primary"); close.clicked.connect(self.close_position)
-        row.addWidget(refresh); row.addWidget(modify); row.addStretch(); row.addWidget(close); pv.addLayout(row); v.addWidget(p); return page
+        close=QPushButton("Close at last mark"); close.clicked.connect(self.close_position)
+        row.addWidget(refresh); row.addWidget(display); row.addWidget(modify); row.addStretch(); row.addWidget(close); pv.addLayout(row); v.addWidget(p); return page
 
     def make_challenge(self):
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
@@ -601,6 +620,55 @@ class MainWindow(QMainWindow):
     def floating(self,r):
         mark=float(r["last_price"] or r["entry"]); direction=1 if r["side"]=="BUY" else -1
         return direction*(mark-r["entry"])*r["quantity"]*r["point_value"]*r["quote_to_account_rate"]
+
+    def refresh_positions_from_market(self):
+        if self.position_worker and self.position_worker.isRunning():return
+        symbols=sorted({r["symbol"] for r in self.store.list_trades("OPEN")})
+        if not symbols:
+            QMessageBox.information(self,"No open positions","There are no open paper positions to refresh.")
+            return
+        self.position_refresh_button.setEnabled(False)
+        self.position_refresh_button.setText("Refreshing prices…")
+        self.footer.setText(f"Fetching latest 15-minute candles for {len(symbols)} open symbol(s)…")
+        self.position_worker=PositionRefreshWorker(symbols)
+        self.position_worker.progress.connect(self.position_refresh_progress)
+        self.position_worker.completed.connect(self.positions_refreshed)
+        self.position_worker.start()
+
+    def position_refresh_progress(self,completed,total,symbol):
+        self.footer.setText(f"Refreshing open positions · {completed}/{total} · {symbol}")
+
+    def positions_refreshed(self,results):
+        self.position_refresh_button.setEnabled(True)
+        self.position_refresh_button.setText("Refresh prices · 15m")
+        updated=0; closed=[]; errors=[]
+        for result in results:
+            if result.get("error"):
+                errors.append(f'{result["symbol"]}: {result["error"]}')
+                continue
+            bars=result.get("bars") or []
+            if not bars:
+                errors.append(f'{result["symbol"]}: no candle returned')
+                continue
+            bar=bars[-1]; price=float(bar["close"])
+            try:
+                events=self.store.mark_symbol(result["symbol"],price,float(bar["low"]),float(bar["high"]),
+                    quote_to_account_rate=self.quote_rate(result["symbol"],price),open_price=float(bar["open"]))
+                updated+=1
+                closed.extend((result["symbol"],event) for event in events)
+            except (TypeError,ValueError) as exc:
+                errors.append(f'{result["symbol"]}: {exc}')
+        self.refresh_all()
+        details=[f"Updated {updated} symbol(s)."]
+        if closed:
+            details.append(f"Automatically closed {len(closed)} position(s) at protective levels.")
+        if errors:
+            details.append(f"{len(errors)} symbol(s) could not be refreshed: "+"; ".join(errors[:3]))
+        self.footer.setText(" · ".join(details))
+        if closed:
+            QMessageBox.information(self,"Paper protection triggered",
+                "\\n".join(f"{symbol} · position #{event['id']} · {event['reason']} · P/L USD {event['pnl']:+,.2f}"
+                             for symbol,event in closed))
 
     def refresh_positions(self):
         if not hasattr(self,"positions"):return
