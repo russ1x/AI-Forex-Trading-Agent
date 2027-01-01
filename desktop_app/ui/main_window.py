@@ -1,0 +1,458 @@
+"""Main PySide6 workstation. Execution is paper-only."""
+from __future__ import annotations
+from datetime import date
+from PySide6.QtCore import Qt,QThread,Signal
+from PySide6.QtGui import QColor,QFont
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,
+ QStackedWidget,QComboBox,QDoubleSpinBox,QSpinBox,QLineEdit,QTableWidget,QTableWidgetItem,QMessageBox,
+ QHeaderView,QFormLayout,QListWidget,QListWidgetItem,QAbstractItemView,QProgressBar)
+from desktop_app.core.market_data import fetch_market_data,fetch_frame
+from desktop_app.core.risk import RiskProfile,evaluate_account,position_size
+from desktop_app.core.storage import Store
+from desktop_app.ui.chart import CandleChart
+
+STYLE = """
+QWidget{background:#0a1020;color:#e8edf7;font-family:'Segoe UI';font-size:13px}
+QFrame#Sidebar{background:#0d1629;border-right:1px solid #1d2a43}
+QLabel#Brand{color:white;font-size:18px;font-weight:750}
+QLabel#Muted{color:#8290a9}
+QLabel#PageTitle{color:white;font-size:25px;font-weight:700}
+QLabel#MetricValue{color:white;font-size:22px;font-weight:700}
+QLabel#MetricTitle{color:#8e9bb2;font-size:11px;font-weight:600}
+QFrame#Panel{background:#101a2e;border:1px solid #22304a;border-radius:12px}
+QPushButton{background:#192640;border:1px solid #2a3b5b;border-radius:8px;padding:9px 13px;color:#e8edf7}
+QPushButton:hover{background:#253756}
+QPushButton#Primary{background:#3c6df4;border-color:#3c6df4;color:white;font-weight:650}
+QPushButton#Nav{text-align:left;background:transparent;border:0;padding:12px 14px;color:#9aa8bf}
+QPushButton#Nav:checked{background:#1b2b48;color:white;border-left:3px solid #608aff}
+QLineEdit,QComboBox,QDoubleSpinBox,QSpinBox,QListWidget{background:#0b1426;border:1px solid #293954;border-radius:7px;padding:7px}
+QTableWidget{background:#0c1527;alternate-background-color:#101d33;border:1px solid #22304a;gridline-color:#1f2d45}
+QHeaderView::section{background:#17243b;color:#9eabc0;padding:8px;border:0}
+QProgressBar{background:#0b1426;border:0;border-radius:4px;height:8px;text-align:center}
+QProgressBar::chunk{background:#4d7cff;border-radius:4px}
+"""
+
+DEFAULT_WATCHLIST=["EURUSD=X","GBPUSD=X","JPY=X","GC=F","CL=F","ES=F","NQ=F","BTC-USD","ETH-USD","SOL-USD"]
+LABELS={"EURUSD=X":"EUR/USD","GBPUSD=X":"GBP/USD","JPY=X":"USD/JPY","GC=F":"Gold Futures","CL=F":"Crude Oil",
+"ES=F":"S&P 500 Futures","NQ=F":"Nasdaq Futures","YM=F":"Dow Futures","BTC-USD":"Bitcoin","ETH-USD":"Ethereum","SOL-USD":"Solana"}
+
+class MarketWorker(QThread):
+    completed=Signal(object,object)
+    def __init__(self,symbol,timeframe):
+        super().__init__(); self.symbol=symbol; self.timeframe=timeframe
+    def run(self):
+        try:
+            from analysis.engine import analyze_market
+            from strategies.confluence import score_setup
+            from news.provider import NewsProvider
+            from news.filter import news_allows_trade
+            from config import settings
+            snap=fetch_market_data(self.symbol,self.timeframe)
+            analysis=analyze_market(snap["frame"]); setup=score_setup(analysis)
+            bias=setup["direction"]; action=bias; reasons=list(setup["reasons"]); mtf="Not required"
+            if bias in {"LONG","SHORT"} and settings.REQUIRE_MULTI_TIMEFRAME_CONFIRMATION:
+                try:
+                    one=analyze_market(fetch_frame(self.symbol,settings.CONFIRMATION_TIMEFRAME))
+                    four=analyze_market(fetch_frame(self.symbol,settings.TREND_TIMEFRAME))
+                    expected="BULLISH" if bias=="LONG" else "BEARISH"
+                    mtf=f"1h {one['ema_trend']} · 4h {four['ema_trend']}"
+                    if one["ema_trend"]!=expected or four["ema_trend"]!=expected:
+                        action="WAIT"; reasons.append("Higher-timeframe EMA alignment does not confirm the setup.")
+                except Exception as exc:
+                    action="WAIT"; mtf="Unavailable"; reasons.append(f"Higher-timeframe data unavailable: {exc}")
+            status=NewsProvider().get_status(self.symbol); news_ok,news_reason=news_allows_trade(status)
+            if not news_ok: action="WAIT"; reasons.append(news_reason)
+            self.completed.emit({"symbol":self.symbol,"timeframe":self.timeframe,"bars":snap["bars"],
+                "timestamp":snap["timestamp"],"frame":snap["frame"],"analysis":analysis,"setup":setup,
+                "bias":bias,"action":action,"reasons":reasons,"mtf":mtf,"news":status.message},None)
+        except Exception as exc:self.completed.emit(None,str(exc))
+
+class MetricCard(QFrame):
+    def __init__(self,title):
+        super().__init__(); self.setObjectName("Panel"); self.setMinimumHeight(82)
+        v=QVBoxLayout(self); v.setContentsMargins(14,10,14,10); v.setSpacing(4)
+        self.t=QLabel(title.upper()); self.t.setObjectName("MetricTitle"); v.addWidget(self.t)
+        self.val=QLabel("—"); self.val.setObjectName("MetricValue"); v.addWidget(self.val)
+        self.note=QLabel(""); self.note.setObjectName("Muted"); v.addWidget(self.note)
+    def set_value(self,value,note="",color=None):
+        self.val.setText(str(value)); self.note.setText(str(note))
+        self.val.setStyleSheet(f"color:{color};" if color else "")
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__(); self.setWindowTitle("AI Trading Desk"); self.resize(1500,930); self.setMinimumSize(1120,720)
+        self.store=Store(); self.profile=self.load_profile()
+        self.watchlist=self.store.get_setting("watchlist",DEFAULT_WATCHLIST)
+        if not isinstance(self.watchlist,list): self.watchlist=list(DEFAULT_WATCHLIST)
+        self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None
+        self.initialize_day(); self.build_ui(); self.refresh_all()
+
+    def load_profile(self):
+        try:
+            p=RiskProfile(**self.store.get_setting("risk_profile",{})); p.validate(); return p
+        except Exception:return RiskProfile()
+
+    def initialize_day(self):
+        metrics=self.store.account_metrics(self.profile.starting_balance); today=date.today().isoformat()
+        if self.store.get_setting("risk_day")!=today:
+            self.day_start=metrics["equity"]; self.store.set_setting("risk_day",today); self.store.set_setting("day_start_equity",self.day_start)
+        else:self.day_start=float(self.store.get_setting("day_start_equity",metrics["equity"]))
+        self.peak=max(float(self.store.get_setting("peak_equity",self.profile.starting_balance)),metrics["equity"])
+        self.store.set_setting("peak_equity",self.peak)
+
+    def account(self):
+        m=self.store.account_metrics(self.profile.starting_balance)
+        if m["equity"]>self.peak:self.peak=m["equity"]; self.store.set_setting("peak_equity",self.peak)
+        return m
+
+    def risk_state(self,m):
+        return evaluate_account(self.profile,m["balance"],m["equity"],self.day_start,self.peak,m["open_positions"])
+
+    def panel(self,title,subtitle=None):
+        f=QFrame(); f.setObjectName("Panel"); v=QVBoxLayout(f); v.setContentsMargins(15,13,15,13); v.setSpacing(9)
+        h=QLabel(title); h.setStyleSheet("font-size:14px;font-weight:700;color:#f0f3fa"); v.addWidget(h)
+        if subtitle:
+            s=QLabel(subtitle); s.setObjectName("Muted"); s.setWordWrap(True); v.addWidget(s)
+        return f,v
+
+    def table(self,headers):
+        t=QTableWidget(0,len(headers)); t.setHorizontalHeaderLabels(headers)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        t.verticalHeader().setVisible(False); t.setAlternatingRowColors(True)
+        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        return t
+
+    def build_ui(self):
+        root=QWidget(); outer=QHBoxLayout(root); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
+        side=QFrame(); side.setObjectName("Sidebar"); side.setFixedWidth(225); sv=QVBoxLayout(side); sv.setContentsMargins(15,23,15,15)
+        brand=QLabel("◈  AI TRADING DESK"); brand.setObjectName("Brand"); sv.addWidget(brand)
+        tag=QLabel("MULTI-MARKET RESEARCH"); tag.setObjectName("Muted"); tag.setStyleSheet("font-size:9px"); sv.addWidget(tag); sv.addSpacing(24)
+        self.stack=QStackedWidget(); self.nav=[]
+        for label,i in [("Overview",0),("Markets & watchlist",1),("Open positions",2),("Prop challenge",3),("Trade journal",4),("Settings & data",5)]:
+            b=QPushButton(label); b.setObjectName("Nav"); b.setCheckable(True); b.clicked.connect(lambda checked=False,n=i:self.navigate(n))
+            self.nav.append(b); sv.addWidget(b)
+        sv.addStretch()
+        safe=QLabel("● PAPER ENVIRONMENT"); safe.setStyleSheet("color:#65d7a9;font-size:11px;font-weight:700"); sv.addWidget(safe)
+        foot=QLabel("No live broker connection\nNo live orders can be sent"); foot.setObjectName("Muted"); sv.addWidget(foot)
+        outer.addWidget(side)
+        content=QWidget(); cv=QVBoxLayout(content); cv.setContentsMargins(24,19,24,16); cv.setSpacing(14)
+        head=QHBoxLayout(); self.page_title=QLabel("Overview"); self.page_title.setObjectName("PageTitle"); head.addWidget(self.page_title); head.addStretch()
+        status=QLabel("PAPER MODE · LOCAL DATABASE"); status.setStyleSheet("color:#77dcb4;background:#112a2a;padding:8px 12px;border-radius:8px;font-size:10px;font-weight:700"); head.addWidget(status); cv.addLayout(head)
+        self.pages=[self.make_overview(),self.make_markets(),self.make_positions(),self.make_challenge(),self.make_journal(),self.make_settings()]
+        for p in self.pages:self.stack.addWidget(p)
+        cv.addWidget(self.stack,1)
+        self.footer=QLabel("Ready · Market data is fetched only when requested."); self.footer.setObjectName("Muted"); cv.addWidget(self.footer)
+        outer.addWidget(content,1); self.setCentralWidget(root); self.setStyleSheet(STYLE); self.navigate(0)
+
+    def make_overview(self):
+        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0); v.setSpacing(12)
+        row=QHBoxLayout(); self.cards=[]
+        for name in ["Balance","Equity","Today's P/L","Floating P/L","Open positions"]:
+            c=MetricCard(name); self.cards.append(c); row.addWidget(c)
+        v.addLayout(row)
+        bar=QHBoxLayout(); self.symbol=QComboBox(); self.symbol.addItems(self.watchlist); self.symbol.setMinimumWidth(150)
+        self.tf=QComboBox(); self.tf.addItems(["15m","1h","4h","1d"])
+        self.fetch_button=QPushButton("↻  Fetch & analyse"); self.fetch_button.setObjectName("Primary"); self.fetch_button.clicked.connect(self.fetch_selected)
+        bar.addWidget(QLabel("Instrument")); bar.addWidget(self.symbol); bar.addWidget(QLabel("Timeframe")); bar.addWidget(self.tf); bar.addStretch(); bar.addWidget(self.fetch_button); v.addLayout(bar)
+        upper=QHBoxLayout()
+        ch,chl=self.panel("Price action","OHLC candles with EMA 20 / EMA 50 overlays")
+        self.chart=CandleChart(); chl.addWidget(self.chart); upper.addWidget(ch,3)
+        sig,sg=self.panel("Signal intelligence","Weighted confluence is points, not a probability")
+        self.bias=QLabel("WAITING FOR DATA"); self.bias.setStyleSheet("font-size:19px;font-weight:750;color:#e7c36d"); sg.addWidget(self.bias)
+        self.score=QLabel("Confluence: —"); self.score.setObjectName("Muted"); sg.addWidget(self.score)
+        self.mtf=QLabel("Higher timeframe: —"); self.mtf.setObjectName("Muted"); sg.addWidget(self.mtf)
+        self.reasons=QLabel("Fetch a market to view the existing analysis engine's evidence and safety gates.")
+        self.reasons.setWordWrap(True); self.reasons.setMinimumHeight(140); self.reasons.setStyleSheet("color:#b6c3d7"); sg.addWidget(self.reasons)
+        self.news=QLabel("News gate: not checked"); self.news.setWordWrap(True); self.news.setStyleSheet("color:#e6bd71;font-size:11px"); sg.addWidget(self.news)
+        upper.addWidget(sig,2); v.addLayout(upper,4)
+        lower=QHBoxLayout()
+        order,ov=self.panel("Manual paper ticket","A manual simulation only; this does not follow or execute the signal.")
+        form=QFormLayout()
+        self.side=QComboBox(); self.side.addItems(["BUY / LONG","SELL / SHORT"])
+        self.quantity=QDoubleSpinBox(); self.quantity.setRange(.000001,100000000); self.quantity.setDecimals(6); self.quantity.setValue(1000)
+        self.stop=QDoubleSpinBox(); self.stop.setRange(.000001,100000000); self.stop.setDecimals(6); self.stop.setValue(1.0)
+        self.target=QDoubleSpinBox(); self.target.setRange(.000001,100000000); self.target.setDecimals(6); self.target.setValue(1.01)
+        form.addRow("Side",self.side); form.addRow("Quantity",self.quantity); form.addRow("Stop",self.stop); form.addRow("Target",self.target); ov.addLayout(form)
+        buttons=QHBoxLayout(); size=QPushButton("Size from risk"); size.clicked.connect(self.size_order)
+        openb=QPushButton("Open paper trade"); openb.setObjectName("Primary"); openb.clicked.connect(self.open_trade)
+        buttons.addWidget(size); buttons.addWidget(openb); ov.addLayout(buttons)
+        self.order_note=QLabel("Verify instrument metadata; estimated P/L excludes costs and margin."); self.order_note.setObjectName("Muted"); self.order_note.setWordWrap(True); ov.addWidget(self.order_note)
+        lower.addWidget(order,2)
+        pos,pv=self.panel("Open positions","Latest locally marked exposure")
+        self.overview_table=self.table(["Symbol","Side","Quantity","Entry","Mark","Floating P/L"]); self.overview_table.setMaximumHeight(190); pv.addWidget(self.overview_table)
+        goto=QPushButton("Manage positions →"); goto.clicked.connect(lambda:self.navigate(2)); pv.addWidget(goto)
+        lower.addWidget(pos,3); v.addLayout(lower,2)
+        self.data_status=QLabel("No data loaded."); self.data_status.setObjectName("Muted"); v.addWidget(self.data_status)
+        return page
+
+    def make_markets(self):
+        page=QWidget(); h=QHBoxLayout(page); h.setContentsMargins(0,0,0,0)
+        left,lv=self.panel("Watchlist","Add Yahoo Finance symbols or choose a saved instrument.")
+        self.watch=QListWidget()
+        for s in self.watchlist:self.watch.addItem(f"{LABELS.get(s,s)} · {s}")
+        self.watch.currentRowChanged.connect(self.watch_selected); lv.addWidget(self.watch,1)
+        self.symbol_entry=QLineEdit(); self.symbol_entry.setPlaceholderText("Add symbol, e.g. EURUSD=X"); lv.addWidget(self.symbol_entry)
+        buttons=QHBoxLayout(); add=QPushButton("Add"); add.clicked.connect(self.add_watch); rem=QPushButton("Remove"); rem.clicked.connect(self.remove_watch)
+        buttons.addWidget(add); buttons.addWidget(rem); lv.addLayout(buttons); h.addWidget(left,1)
+        right,rv=self.panel("Market universe","Select a market and launch analysis on the overview page.")
+        self.market_table=self.table(["Symbol","Market","Data source"])
+        for s in self.watchlist:self.add_market_row(s)
+        rv.addWidget(self.market_table,1)
+        analyse=QPushButton("Analyse selected"); analyse.setObjectName("Primary"); analyse.clicked.connect(self.analyse_selected); rv.addWidget(analyse)
+        note=QLabel("Yahoo data may be delayed, incomplete or rate-limited. Futures contract data and point values must be verified."); note.setWordWrap(True); note.setObjectName("Muted"); rv.addWidget(note)
+        h.addWidget(right,2); return page
+
+    def make_positions(self):
+        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
+        p,pv=self.panel("Open paper positions","Positions update when you fetch a new candle for the same symbol. Stop is assumed first if one candle touches both stop and target.")
+        self.positions=self.table(["ID","Symbol","Side","Qty","Entry","Mark","Stop","Target","Floating P/L"]); pv.addWidget(self.positions,1)
+        row=QHBoxLayout(); refresh=QPushButton("Refresh"); refresh.clicked.connect(self.refresh_all)
+        close=QPushButton("Close at last mark"); close.setObjectName("Primary"); close.clicked.connect(self.close_position)
+        row.addWidget(refresh); row.addStretch(); row.addWidget(close); pv.addLayout(row); v.addWidget(p); return page
+
+    def make_challenge(self):
+        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
+        p,pv=self.panel("Prop-style account profile","Configurable simulation limits; not a certified model of any firm's rules.")
+        form=QFormLayout()
+        self.start=QDoubleSpinBox(); self.start.setRange(100,100000000); self.start.setDecimals(2)
+        self.daily=QDoubleSpinBox(); self.daily.setRange(.1,50); self.daily.setDecimals(2)
+        self.maxloss=QDoubleSpinBox(); self.maxloss.setRange(.1,50); self.maxloss.setDecimals(2)
+        self.goal=QDoubleSpinBox(); self.goal.setRange(.1,100); self.goal.setDecimals(2)
+        self.risk=QDoubleSpinBox(); self.risk.setRange(.01,5); self.risk.setDecimals(2); self.risk.setSingleStep(.05)
+        self.maxpos=QSpinBox(); self.maxpos.setRange(1,50)
+        self.mode=QComboBox(); self.mode.addItems(["Static","Trailing"])
+        for label,w in [("Starting balance (USD)",self.start),("Daily loss limit (%)",self.daily),
+            ("Maximum loss (%)",self.maxloss),("Profit target (%)",self.goal),("Risk per trade (%)",self.risk),
+            ("Maximum open positions",self.maxpos),("Maximum drawdown model",self.mode)]:form.addRow(label,w)
+        pv.addLayout(form); save=QPushButton("Save account rules"); save.setObjectName("Primary"); save.clicked.connect(self.save_profile); pv.addWidget(save)
+        v.addWidget(p)
+        status,sv=self.panel("Account status","Calculated from closed and floating paper P/L.")
+        self.challenge=QLabel("Account metrics will appear here."); self.challenge.setWordWrap(True); self.challenge.setStyleSheet("font-size:14px;color:#bdc9da"); sv.addWidget(self.challenge)
+        self.progress=QProgressBar(); self.progress.setRange(0,100); sv.addWidget(self.progress); v.addWidget(status); v.addStretch()
+        self.populate_profile(); return page
+
+    def make_journal(self):
+        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
+        p,pv=self.panel("Closed trade journal","Gross simulated P/L excludes spread, fees, swaps, slippage and financing.")
+        self.journal=self.table(["ID","Opened","Closed","Symbol","Side","Quantity","Entry","Exit","P/L"]); pv.addWidget(self.journal,1)
+        v.addWidget(p); return page
+
+    def make_settings(self):
+        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
+        p,pv=self.panel("System integrity and limitations")
+        text=("EXECUTION: paper trading only. No live broker adapter or live-order route is present.\n\n"
+        "MARKET DATA: Yahoo Finance OHLCV. Quotes can be delayed, incomplete, revised or rate-limited.\n\n"
+        "ANALYSIS: existing repository indicators, market structure, ICT-style approximations and weighted confluence. "
+        "Scores are rule-based points, not win probabilities. Higher timeframe alignment is required when configured.\n\n"
+        "NEWS: no verified economic calendar is connected. The current fail-closed news filter blocks directional signals "
+        "from becoming actionable until news status can be verified.\n\n"
+        "ORDER FLOW: spot FX is decentralized; consolidated footprint, bid/ask delta, CVD and global order-book data "
+        "are not included.\n\n"
+        "SIMULATION: starter instrument metadata is approximate. P/L excludes costs, margin, liquidation, funding, "
+        "latency and broker execution rules. This is a research tool, not financial advice or a profitability claim.")
+        info=QLabel(text); info.setWordWrap(True); info.setStyleSheet("color:#b5c2d6;font-size:13px"); pv.addWidget(info); v.addWidget(p); v.addStretch(); return page
+
+    def navigate(self,i):
+        self.stack.setCurrentIndex(i); names=["Overview","Markets & watchlist","Open positions","Prop challenge","Trade journal","Settings & data"]
+        self.page_title.setText(names[i])
+        for j,b in enumerate(self.nav):b.setChecked(i==j)
+        if i==2:self.refresh_positions()
+        if i==3:self.refresh_challenge()
+        if i==4:self.refresh_journal()
+
+    def fetch_selected(self):
+        if self.worker and self.worker.isRunning():return
+        self.fetch_button.setEnabled(False); self.fetch_button.setText("Fetching…")
+        self.data_status.setText("Fetching market data and applying the safety gates…")
+        self.worker=MarketWorker(self.symbol.currentText(),self.tf.currentText())
+        self.worker.completed.connect(self.market_complete); self.worker.start()
+
+    def market_complete(self,result,error):
+        self.fetch_button.setEnabled(True); self.fetch_button.setText("↻  Fetch & analyse")
+        if error:
+            self.data_status.setText("Data unavailable: "+error); self.footer.setText("Analysis stopped; no paper order was placed.")
+            QMessageBox.warning(self,"Market data unavailable",error); return
+        self.snapshot=result; self.analysis=result["analysis"]; self.setup=result["setup"]
+        frame=result["frame"]; bars=result["bars"]
+        closes=frame["Close"].astype(float)
+        self.chart.set_data(bars,closes.ewm(span=20,adjust=False).mean().tail(len(bars)).tolist(),
+                            closes.ewm(span=50,adjust=False).mean().tail(len(bars)).tolist())
+        a=result["analysis"]; bias=result["bias"]; action=result["action"]
+        color="#55d4a3" if action=="LONG" else "#f07883" if action=="SHORT" else "#e8c36d"
+        self.bias.setText(f"BIAS: {bias}    ·    ACTION: {action}"); self.bias.setStyleSheet(f"font-size:18px;font-weight:750;color:{color}")
+        self.score.setText(f"Confluence {result['setup']['score']:.0f}/100 · Bull {result['setup']['bullish_points']:.0f} · Bear {result['setup']['bearish_points']:.0f}")
+        self.mtf.setText("Higher timeframe: "+result["mtf"])
+        self.reasons.setText("\n".join("• "+x for x in result["reasons"]))
+        self.news.setText("NEWS GATE: "+result["news"])
+        rate=self.quote_rate(result["symbol"],a["price"])
+        closed=self.store.mark_symbol(result["symbol"],bars[-1]["close"],bars[-1]["low"],bars[-1]["high"],rate)
+        self.data_status.setText(f"{result['symbol']} · {result['timeframe']} · {result['timestamp']} · {len(frame)} candles · Yahoo feed may be delayed")
+        if closed:self.data_status.setText(self.data_status.text()+f" · {len(closed)} paper position(s) closed by stop/target")
+        distance=max(float(a.get("atr") or 0)*1.5,a["price"]*.0001)
+        if self.side.currentIndex()==0:
+            self.stop.setValue(max(.000001,a["price"]-distance)); self.target.setValue(a["price"]+distance*2)
+        else:
+            self.stop.setValue(a["price"]+distance); self.target.setValue(max(.000001,a["price"]-distance*2))
+        self.footer.setText("Analysis complete · no live order route exists · confluence points are not probability.")
+        self.refresh_all()
+
+    def quote_rate(self,symbol,price):
+        return 1.0/price if symbol=="JPY=X" and price>0 else 1.0
+
+    def size_order(self):
+        if not self.snapshot:QMessageBox.information(self,"No price","Fetch market data first."); return
+        from config.instruments import get_instrument_spec
+        spec=get_instrument_spec(self.symbol.currentText())
+        if spec is None:QMessageBox.warning(self,"No instrument metadata","Add verified point-value and quantity rules before sizing this symbol."); return
+        m=self.account(); entry=self.analysis["price"]; rate=self.quote_rate(self.symbol.currentText(),entry)
+        try:
+            result=position_size(m["equity"],self.profile.risk_per_trade_pct,entry,self.stop.value(),
+                spec.point_value,rate,spec.quantity_step,spec.minimum_quantity)
+            self.quantity.setValue(result["quantity"])
+            self.order_note.setText(f"Risk budget USD {result['risk_cash']:,.2f} · {result['quantity']:,.6f} units/contracts · costs excluded.")
+        except ValueError as exc:QMessageBox.warning(self,"Sizing rejected",str(exc))
+
+    def open_trade(self):
+        if not self.snapshot:QMessageBox.information(self,"No price","Fetch market data before opening a paper trade."); return
+        from config.instruments import get_instrument_spec
+        symbol=self.symbol.currentText(); spec=get_instrument_spec(symbol)
+        if spec is None:QMessageBox.warning(self,"Unknown instrument","No point-value metadata exists for this symbol."); return
+        side="BUY" if self.side.currentIndex()==0 else "SELL"
+        entry=float(self.analysis["price"]); stop=float(self.stop.value()); target=float(self.target.value()); qty=float(self.quantity.value())
+        if side=="BUY" and not stop<entry<target:QMessageBox.warning(self,"Invalid levels","BUY requires stop < entry < target."); return
+        if side=="SELL" and not target<entry<stop:QMessageBox.warning(self,"Invalid levels","SELL requires target < entry < stop."); return
+        if qty<spec.minimum_quantity:QMessageBox.warning(self,"Quantity too small",f"Minimum quantity is {spec.minimum_quantity}."); return
+        m=self.account(); state=self.risk_state(m)
+        if not state["allowed"]:QMessageBox.warning(self,"Risk guard blocked","\n".join(state["reasons"])); return
+        rate=self.quote_rate(symbol,entry); cash_risk=abs(entry-stop)*qty*spec.point_value*rate
+        budget=m["equity"]*self.profile.risk_per_trade_pct/100
+        if cash_risk>budget*1.001:
+            answer=QMessageBox.question(self,"Trade exceeds risk budget",
+                f"Estimated stop risk is USD {cash_risk:,.2f}; the configured budget is USD {budget:,.2f}.\nOpen this manual paper trade anyway?",
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
+            if answer!=QMessageBox.StandardButton.Yes:return
+        try:
+            trade_id=self.store.open_trade(symbol,side,qty,entry,stop,target,spec.point_value,rate)
+            self.refresh_all(); QMessageBox.information(self,"Paper position created",f"Position #{trade_id} saved locally. No broker order was sent.")
+        except Exception as exc:QMessageBox.warning(self,"Trade rejected",str(exc))
+
+    def close_position(self):
+        row=self.positions.currentRow()
+        if row<0:QMessageBox.information(self,"Select a position","Select an open position first."); return
+        trade_id=int(self.positions.item(row,0).text())
+        trade=next((x for x in self.store.list_trades("OPEN") if x["id"]==trade_id),None)
+        if not trade:return
+        price=float(trade["last_price"] or trade["entry"])
+        answer=QMessageBox.question(self,"Close paper position",
+            f"Close position #{trade_id} at last mark {price:.6f}? This is simulated only.",
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
+        if answer!=QMessageBox.StandardButton.Yes:return
+        rate=self.quote_rate(trade["symbol"],price)
+        try:
+            pnl=self.store.close_trade(trade_id,price,rate); self.refresh_all()
+            QMessageBox.information(self,"Position closed",f"Estimated gross P/L: USD {pnl:+,.2f}")
+        except Exception as exc:QMessageBox.warning(self,"Close failed",str(exc))
+
+    def save_profile(self):
+        p=RiskProfile(self.start.value(),self.daily.value(),self.maxloss.value(),self.goal.value(),
+                      self.risk.value(),self.maxpos.value(),self.mode.currentText().lower())
+        try:p.validate()
+        except ValueError as exc:QMessageBox.warning(self,"Invalid profile",str(exc)); return
+        self.profile=p; self.store.set_setting("risk_profile",p.to_dict()); self.initialize_day(); self.refresh_all()
+        QMessageBox.information(self,"Saved","Account rules saved and applied to future paper entries.")
+
+    def populate_profile(self):
+        self.start.setValue(self.profile.starting_balance); self.daily.setValue(self.profile.daily_loss_pct)
+        self.maxloss.setValue(self.profile.max_loss_pct); self.goal.setValue(self.profile.profit_target_pct)
+        self.risk.setValue(self.profile.risk_per_trade_pct); self.maxpos.setValue(self.profile.max_positions)
+        self.mode.setCurrentText(self.profile.drawdown_mode.title())
+
+    def refresh_all(self):
+        m=self.account(); today=m["equity"]-self.day_start
+        vals=[f"USD {m['balance']:,.2f}",f"USD {m['equity']:,.2f}",f"USD {today:+,.2f}",
+              f"USD {m['unrealized_pnl']:+,.2f}",str(m["open_positions"])]
+        colors=[None,None,"#58d3a1" if today>=0 else "#f07883",
+                "#58d3a1" if m["unrealized_pnl"]>=0 else "#f07883",None]
+        for c,val,col in zip(self.cards,vals,colors):c.set_value(val,color=col)
+        self.refresh_positions(); self.refresh_overview(); self.refresh_journal(); self.refresh_challenge()
+
+    def floating(self,r):
+        mark=float(r["last_price"] or r["entry"]); direction=1 if r["side"]=="BUY" else -1
+        return direction*(mark-r["entry"])*r["quantity"]*r["point_value"]*r["quote_to_account_rate"]
+
+    def refresh_positions(self):
+        if not hasattr(self,"positions"):return
+        rows=self.store.list_trades("OPEN"); self.positions.setRowCount(len(rows))
+        for i,r in enumerate(rows):
+            vals=[r["id"],r["symbol"],r["side"],f'{r["quantity"]:,.6f}',f'{r["entry"]:.6f}',
+                f'{(r["last_price"] or r["entry"]):.6f}',f'{r["stop"]:.6f}',f'{r["target"]:.6f}',f'USD {self.floating(r):+,.2f}']
+            for j,x in enumerate(vals):self.positions.setItem(i,j,QTableWidgetItem(str(x)))
+
+    def refresh_overview(self):
+        if not hasattr(self,"overview_table"):return
+        rows=self.store.list_trades("OPEN")[:5]; self.overview_table.setRowCount(len(rows))
+        for i,r in enumerate(rows):
+            vals=[r["symbol"],r["side"],f'{r["quantity"]:,.4f}',f'{r["entry"]:.5f}',
+                f'{(r["last_price"] or r["entry"]):.5f}',f'USD {self.floating(r):+,.2f}']
+            for j,x in enumerate(vals):self.overview_table.setItem(i,j,QTableWidgetItem(str(x)))
+
+    def refresh_journal(self):
+        if not hasattr(self,"journal"):return
+        rows=self.store.list_trades("CLOSED"); self.journal.setRowCount(len(rows))
+        for i,r in enumerate(rows):
+            vals=[r["id"],r["created_at"],r["closed_at"],r["symbol"],r["side"],f'{r["quantity"]:,.6f}',
+                f'{r["entry"]:.6f}',f'{r["exit"]:.6f}',f'USD {r["pnl"]:+,.2f}']
+            for j,x in enumerate(vals):self.journal.setItem(i,j,QTableWidgetItem(str(x)))
+
+    def refresh_challenge(self):
+        if not hasattr(self,"challenge"):return
+        m=self.account(); s=self.risk_state(m); today=m["equity"]-self.day_start
+        progress=max(0,min(100,(m["equity"]-self.profile.starting_balance)/
+            max(.000001,s["target"]-self.profile.starting_balance)*100))
+        status="ENTRY PERMITTED" if s["allowed"] else "ENTRY BLOCKED"
+        reasons="\n".join(s["reasons"]) if s["reasons"] else "No account-level guardrail has been breached."
+        self.challenge.setText(f"{status}\nBalance USD {m['balance']:,.2f} · Equity USD {m['equity']:,.2f}\n"
+            f"Today's P/L USD {today:+,.2f} · Daily drawdown {s['daily_drawdown_pct']:.2f}%\n"
+            f"Daily floor USD {s['daily_floor']:,.2f} · Max loss floor USD {s['max_floor']:,.2f}\n"
+            f"Profit target USD {s['target']:,.2f} · Peak drawdown {s['peak_drawdown_pct']:.2f}%\n\n{reasons}")
+        self.progress.setValue(int(progress)); self.progress.setFormat(f"Profit-target progress · {progress:.1f}%")
+
+    def add_market_row(self,symbol):
+        row=self.market_table.rowCount(); self.market_table.insertRow(row)
+        from config.instruments import get_instrument_spec
+        spec=get_instrument_spec(symbol); asset=spec.asset_class.title() if spec else "Custom"
+        for j,x in enumerate([symbol,LABELS.get(symbol,symbol),asset]):self.market_table.setItem(row,j,QTableWidgetItem(x))
+
+    def add_watch(self):
+        symbol=self.symbol_entry.text().strip().upper()
+        if not symbol or symbol in self.watchlist:return
+        self.watchlist.append(symbol); self.store.set_setting("watchlist",self.watchlist)
+        self.watch.addItem(f"{LABELS.get(symbol,symbol)} · {symbol}"); self.add_market_row(symbol); self.symbol.addItem(symbol); self.symbol_entry.clear()
+
+    def remove_watch(self):
+        row=self.watch.currentRow()
+        if row<0:return
+        symbol=self.watchlist.pop(row); self.watch.takeItem(row); self.market_table.removeRow(row)
+        idx=self.symbol.findText(symbol)
+        if idx>=0:self.symbol.removeItem(idx)
+        self.store.set_setting("watchlist",self.watchlist)
+
+    def watch_selected(self,row):
+        if 0<=row<len(self.watchlist):
+            idx=self.symbol.findText(self.watchlist[row])
+            if idx>=0:self.symbol.setCurrentIndex(idx)
+
+    def analyse_selected(self):
+        row=self.market_table.currentRow()
+        if row<0:return
+        symbol=self.market_table.item(row,0).text(); idx=self.symbol.findText(symbol)
+        if idx>=0:self.symbol.setCurrentIndex(idx)
+        self.navigate(0); self.fetch_selected()
+
+def main():
+    app=QApplication(sys.argv); app.setStyle("Fusion"); app.setFont(QFont("Segoe UI",10))
+    window=MainWindow(); window.show(); return app.exec()
+
+if __name__=="__main__":raise SystemExit(main())
