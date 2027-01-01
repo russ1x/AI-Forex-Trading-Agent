@@ -1,11 +1,12 @@
 """Main PySide6 workstation. Execution is paper-only."""
 from __future__ import annotations
 from datetime import date
+import csv
 from PySide6.QtCore import Qt,QThread,Signal
 from PySide6.QtGui import QColor,QFont
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,
  QStackedWidget,QComboBox,QDoubleSpinBox,QSpinBox,QLineEdit,QTableWidget,QTableWidgetItem,QMessageBox,
- QHeaderView,QFormLayout,QListWidget,QListWidgetItem,QAbstractItemView,QProgressBar)
+ QHeaderView,QFormLayout,QListWidget,QListWidgetItem,QAbstractItemView,QProgressBar,QFileDialog)
 from desktop_app.core.market_data import fetch_market_data,fetch_frame
 from desktop_app.core.risk import RiskProfile,evaluate_account,position_size
 from desktop_app.core.storage import Store
@@ -255,8 +256,14 @@ class MainWindow(QMainWindow):
         self.populate_profile(); return page
 
     def make_journal(self):
-        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
+        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0); v.setSpacing(12)
+        row=QHBoxLayout(); self.journal_cards=[]
+        for title in ["Net P/L","Closed trades","Win rate","Profit factor"]:
+            card=MetricCard(title); self.journal_cards.append(card); row.addWidget(card)
+        v.addLayout(row)
         p,pv=self.panel("Closed trade journal","Gross simulated P/L excludes spread, fees, swaps, slippage and financing.")
+        bar=QHBoxLayout(); bar.addStretch()
+        export=QPushButton("Export CSV"); export.clicked.connect(self.export_journal_csv); bar.addWidget(export); pv.addLayout(bar)
         self.journal=self.table(["ID","Opened","Closed","Symbol","Side","Quantity","Entry","Exit","P/L"]); pv.addWidget(self.journal,1)
         v.addWidget(p); return page
 
@@ -496,11 +503,35 @@ class MainWindow(QMainWindow):
 
     def refresh_journal(self):
         if not hasattr(self,"journal"):return
-        rows=self.store.list_trades("CLOSED"); self.journal.setRowCount(len(rows))
+        rows=self.store.list_trades("CLOSED")
+        pnls=[float(r["pnl"] or 0) for r in rows]
+        wins=[x for x in pnls if x>0]; losses=[x for x in pnls if x<0]
+        net=sum(pnls); pf=(sum(wins)/abs(sum(losses))) if losses else (float("inf") if wins else 0.0)
+        win_rate=(len(wins)/len(pnls)*100) if pnls else 0.0
+        self.journal_cards[0].set_value(f"USD {net:+,.2f}",color="#58d3a1" if net>=0 else "#f07883")
+        self.journal_cards[1].set_value(str(len(rows)),"Closed paper trades")
+        self.journal_cards[2].set_value(f"{win_rate:.1f}%",f"{len(wins)} wins · {len(losses)} losses")
+        self.journal_cards[3].set_value("∞" if pf==float("inf") else f"{pf:.2f}","Gross profit / gross loss")
+        self.journal.setRowCount(len(rows))
         for i,r in enumerate(rows):
             vals=[r["id"],r["created_at"],r["closed_at"],r["symbol"],r["side"],f'{r["quantity"]:,.6f}',
                 f'{r["entry"]:.6f}',f'{r["exit"]:.6f}',f'USD {r["pnl"]:+,.2f}']
             for j,x in enumerate(vals):self.journal.setItem(i,j,QTableWidgetItem(str(x)))
+
+    def export_journal_csv(self):
+        rows=self.store.list_trades("CLOSED",limit=100000)
+        if not rows:
+            QMessageBox.information(self,"No closed trades","The journal has no closed trades to export yet."); return
+        path,_=QFileDialog.getSaveFileName(self,"Export paper-trade journal","paper_trade_journal.csv","CSV files (*.csv)")
+        if not path:return
+        fields=["id","created_at","closed_at","symbol","side","quantity","entry","stop","target","exit","pnl","point_value","quote_to_account_rate"]
+        try:
+            with open(path,"w",newline="",encoding="utf-8-sig") as handle:
+                writer=csv.DictWriter(handle,fieldnames=fields,extrasaction="ignore")
+                writer.writeheader()
+                for trade in rows:writer.writerow(trade)
+            QMessageBox.information(self,"Export complete",f"Exported {len(rows)} closed trades.")
+        except OSError as exc:QMessageBox.warning(self,"Export failed",str(exc))
 
     def refresh_challenge(self):
         if not hasattr(self,"challenge"):return
