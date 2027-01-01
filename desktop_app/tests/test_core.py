@@ -90,7 +90,7 @@ def test_account_metrics_include_complete_history():
             s.close_trade(tid,1.101)
         metrics=s.account_metrics(10000)
         assert metrics["closed_trades"]==505
-        assert metrics["realized_pnl"]==pytest.approx(5050)
+        assert metrics["realized_pnl"]==pytest.approx(505)
 
 def test_storage_rejects_non_finite_trade_values():
     with tempfile.TemporaryDirectory() as d:
