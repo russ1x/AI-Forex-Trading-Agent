@@ -76,13 +76,20 @@ class Store:
                        (datetime.now(timezone.utc).isoformat(),exit_price,exit_price,pnl,rate,trade_id))
             return float(pnl)
 
-    def mark_symbol(self,symbol,last_price,low=None,high=None,quote_to_account_rate=None):
+    def mark_symbol(self,symbol,last_price,low=None,high=None,quote_to_account_rate=None,open_price=None):
         if not math.isfinite(float(last_price)) or last_price<=0: raise ValueError("Mark price must be finite and positive.")
         for value in (low,high):
             if value is not None and (not math.isfinite(float(value)) or value<=0):
                 raise ValueError("Candle low/high must be finite and positive.")
         if low is not None and high is not None and low>high:
             raise ValueError("Candle low cannot exceed candle high.")
+        if open_price is not None and (not math.isfinite(float(open_price)) or float(open_price)<=0):
+            raise ValueError("Candle open must be finite and positive.")
+        if low is not None and high is not None:
+            if not float(low)<=float(last_price)<=float(high):
+                raise ValueError("Last price must be inside the candle low/high range.")
+            if open_price is not None and not float(low)<=float(open_price)<=float(high):
+                raise ValueError("Candle open must be inside the low/high range.")
         if quote_to_account_rate is not None and (not math.isfinite(float(quote_to_account_rate)) or float(quote_to_account_rate)<=0):
             raise ValueError("Quote-to-account conversion rate must be finite and positive.")
         closed=[]
@@ -92,10 +99,27 @@ class Store:
                 side=row["side"]
                 stop_hit=(low is not None and low<=row["stop"]) if side=="BUY" else (high is not None and high>=row["stop"])
                 target_hit=(high is not None and high>=row["target"]) if side=="BUY" else (low is not None and low<=row["target"])
-                # Conservative candle simulation: assume the stop happened first if both levels traded.
-                exit_price=row["stop"] if stop_hit else row["target"] if target_hit else None
-                rate=float(quote_to_account_rate or row["quote_to_account_rate"] or 1.0)
+                # Conservative candle simulation: stop wins if both levels trade.
+                # A gap through a stop fills at the candle open, not the stale stop price.
+                exit_price=None
+                if stop_hit:
+                    if open_price is None:
+                        exit_price=float(row["stop"])
+                    elif side=="BUY":
+                        exit_price=min(float(open_price),float(row["stop"]))
+                    else:
+                        exit_price=max(float(open_price),float(row["stop"]))
+                elif target_hit:
+                    if open_price is None:
+                        exit_price=float(row["target"])
+                    elif side=="BUY":
+                        exit_price=max(float(open_price),float(row["target"]))
+                    else:
+                        exit_price=min(float(open_price),float(row["target"]))
+                rate=float(quote_to_account_rate if quote_to_account_rate is not None else (row["quote_to_account_rate"] or 1.0))
                 if exit_price is not None:
+                    # USD/JPY P/L is denominated in JPY and must be converted at the actual exit price.
+                    if row["symbol"]=="JPY=X": rate=1.0/exit_price
                     direction=1 if side=="BUY" else -1
                     pnl=direction*(exit_price-row["entry"])*row["quantity"]*row["point_value"]*rate
                     db.execute("""UPDATE trades SET status='CLOSED',closed_at=?,exit=?,last_price=?,pnl=?,quote_to_account_rate=? WHERE id=?""",

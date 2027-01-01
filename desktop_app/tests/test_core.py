@@ -157,3 +157,21 @@ def test_closed_trade_day_counts_toward_trading_days():
             db.execute("UPDATE trades SET created_at='2027-01-01 20:00:00', closed_at='2027-01-02 10:00:00' WHERE id=?",(tid,))
         assert s.trading_days("UTC")==2
         assert s.trading_days("Asia/Tashkent")==1
+
+
+def test_auto_usdjpy_stop_converts_at_exit_price():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"jpy-exit.db")
+        tid=s.open_trade("JPY=X","BUY",1000,150,149,152,1,1/150)
+        closed=s.mark_symbol("JPY=X",150.5,148.5,151,1/150.5,open_price=150)
+        assert closed[0]["id"]==tid
+        assert closed[0]["pnl"]==pytest.approx(-1000/149)
+
+def test_stop_gap_fills_at_worse_open():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"gap.db")
+        tid=s.open_trade("EURUSD=X","BUY",1000,1.1,1.09,1.12)
+        closed=s.mark_symbol("EURUSD=X",1.095,1.08,1.105,open_price=1.085)
+        assert closed[0]["id"]==tid
+        assert closed[0]["exit"]==pytest.approx(1.085)
+        assert closed[0]["pnl"]==pytest.approx(-15)

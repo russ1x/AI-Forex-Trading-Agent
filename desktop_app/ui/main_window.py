@@ -439,7 +439,8 @@ class MainWindow(QMainWindow):
         self.reasons.setText("\n".join("• "+x for x in result["reasons"]))
         self.news.setText("NEWS GATE: "+result["news"])
         rate=self.quote_rate(result["symbol"],a["price"])
-        closed=self.store.mark_symbol(result["symbol"],bars[-1]["close"],bars[-1]["low"],bars[-1]["high"],rate)
+        closed=self.store.mark_symbol(result["symbol"],bars[-1]["close"],bars[-1]["low"],bars[-1]["high"],
+                                      quote_to_account_rate=rate,open_price=bars[-1]["open"])
         self.data_status.setText(f"{result['symbol']} · {result['timeframe']} · {result['timestamp']} · {len(frame)} candles · Yahoo feed may be delayed")
         if closed:self.data_status.setText(self.data_status.text()+f" · {len(closed)} paper position(s) closed by stop/target")
         self.update_order_levels()
@@ -463,7 +464,7 @@ class MainWindow(QMainWindow):
         from config.instruments import get_instrument_spec
         spec=get_instrument_spec(self.symbol.currentText())
         if spec is None:QMessageBox.warning(self,"No instrument metadata","Add verified point-value and quantity rules before sizing this symbol."); return
-        m=self.account(); entry=self.analysis["price"]; rate=self.quote_rate(self.symbol.currentText(),entry)
+        m=self.account(); entry=self.analysis["price"]; rate=self.quote_rate(self.symbol.currentText(),self.stop.value())
         try:
             result=position_size(m["equity"],self.profile.risk_per_trade_pct,entry,self.stop.value(),
                 spec.point_value,rate,spec.quantity_step,spec.minimum_quantity)
@@ -486,7 +487,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self,"Invalid quantity increment",f"Quantity must be a multiple of {spec.quantity_step}."); return
         m=self.account(); state=self.risk_state(m)
         if not state["allowed"]:QMessageBox.warning(self,"Risk guard blocked","\n".join(state["reasons"])); return
-        rate=self.quote_rate(symbol,entry); cash_risk=abs(entry-stop)*qty*spec.point_value*rate
+        rate=self.quote_rate(symbol,entry); risk_rate=self.quote_rate(symbol,stop)
+        cash_risk=abs(entry-stop)*qty*spec.point_value*risk_rate
         budget=m["equity"]*self.profile.risk_per_trade_pct/100
         if cash_risk>budget*1.001:
             QMessageBox.warning(self,"Risk budget exceeded",
