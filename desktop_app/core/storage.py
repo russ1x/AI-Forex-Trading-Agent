@@ -177,15 +177,34 @@ class Store:
 
     def account_metrics(self,starting_balance):
         rows=self.list_trades()
-        realized=sum(float(r["pnl"] or 0) for r in rows if r["status"]=="CLOSED")
+        # Older app builds could leave non-finite values in SQLite. Keep those
+        # malformed records from poisoning the account snapshot and crashing startup.
+        realized=0.0
         unrealized=0.0
         for r in rows:
-            if r["status"]=="OPEN" and r["last_price"] is not None:
+            if r["status"]=="CLOSED":
+                try: pnl=float(r["pnl"] or 0.0)
+                except (TypeError,ValueError): continue
+                if math.isfinite(pnl): realized+=pnl
+            elif r["status"]=="OPEN" and r["last_price"] is not None:
+                try:
+                    last_price,entry,quantity,point_value,rate=map(float,(
+                        r["last_price"],r["entry"],r["quantity"],r["point_value"],
+                        r["quote_to_account_rate"] or 1.0))
+                except (TypeError,ValueError): continue
+                values=(last_price,entry,quantity,point_value,rate)
+                if not all(math.isfinite(value) for value in values): continue
+                if min(values)<=0: continue
                 direction=1 if r["side"]=="BUY" else -1
-                rate=float(r["quote_to_account_rate"] or 1.0)
-                unrealized+=direction*(r["last_price"]-r["entry"])*r["quantity"]*r["point_value"]*rate
-        balance=float(starting_balance)+realized
-        return {"starting_balance":float(starting_balance),"realized_pnl":realized,"unrealized_pnl":unrealized,
-                "balance":balance,"equity":balance+unrealized,
+                unrealized+=direction*(last_price-entry)*quantity*point_value*rate
+        try: starting_balance=float(starting_balance)
+        except (TypeError,ValueError): starting_balance=10000.0
+        if not math.isfinite(starting_balance) or starting_balance<=0: starting_balance=10000.0
+        balance=starting_balance+realized
+        equity=balance+unrealized
+        if not math.isfinite(balance): balance=starting_balance; realized=0.0
+        if not math.isfinite(equity): equity=balance; unrealized=0.0
+        return {"starting_balance":starting_balance,"realized_pnl":realized,"unrealized_pnl":unrealized,
+                "balance":balance,"equity":equity,
                 "open_positions":sum(1 for r in rows if r["status"]=="OPEN"),
                 "closed_trades":sum(1 for r in rows if r["status"]=="CLOSED")}
