@@ -87,42 +87,50 @@ class MarketWorker(QThread):
 class WatchlistScanWorker(QThread):
     progress=Signal(int,int,str)
     completed=Signal(object)
-    def __init__(self,symbols,timeframe="15m"):
+    def __init__(self,symbols,timeframe="15m",market_payloads=None):
         super().__init__(); self.symbols=list(symbols); self.timeframe=timeframe
+        self.market_payloads=dict(market_payloads or {})
 
-    def run(self):
+    def scan_one(self,symbol):
         from analysis.engine import analyze_market
         from strategies.confluence import score_setup
         from news.provider import NewsProvider
         from news.filter import news_allows_trade
         from config import settings
-        results=[]; total=len(self.symbols)
-        for index,symbol in enumerate(self.symbols,1):
-            try:
-                snap=fetch_market_data(symbol,self.timeframe)
-                analysis=analyze_market(snap["frame"]); setup=score_setup(analysis)
-                bias=setup["direction"]; action=bias; reasons=list(setup["reasons"]); mtf="Not required"
-                if bias in {"LONG","SHORT"} and settings.REQUIRE_MULTI_TIMEFRAME_CONFIRMATION:
-                    try:
-                        one=analyze_market(fetch_frame(symbol,settings.CONFIRMATION_TIMEFRAME))
-                        four=analyze_market(fetch_frame(symbol,settings.TREND_TIMEFRAME))
-                        expected="BULLISH" if bias=="LONG" else "BEARISH"
-                        mtf=f"1h {one['ema_trend']} · 4h {four['ema_trend']}"
-                        if one["ema_trend"]!=expected or four["ema_trend"]!=expected:
-                            action="WAIT"; reasons.append("Higher-timeframe EMA alignment does not confirm.")
-                    except Exception as exc:
-                        action="WAIT"; mtf="Unavailable"; reasons.append(f"Higher-timeframe data unavailable: {exc}")
-                news=NewsProvider().get_status(symbol)
-                news_ok,news_reason=news_allows_trade(news)
-                if not news_ok:
-                    action="WAIT"; reasons.append(news_reason)
-                results.append({"symbol":symbol,"price":analysis["price"],"rsi":analysis["rsi"],
-                    "score":setup["score"],"bias":bias,"action":action,"timestamp":snap["timestamp"],
-                    "mtf":mtf,"news":news.message,"reason":"\n".join(reasons),"error":None})
-            except Exception as exc:
-                results.append({"symbol":symbol,"error":str(exc)})
-            self.progress.emit(index,total,symbol)
-        self.completed.emit(results)
+        try:
+            snap=self.market_payloads.get(symbol) or fetch_market_data(symbol,self.timeframe)
+            analysis=analyze_market(snap["frame"]); setup=score_setup(analysis)
+            bias=setup["direction"]; action=bias; reasons=list(setup["reasons"]); mtf="Not required"
+            if bias in {"LONG","SHORT"} and settings.REQUIRE_MULTI_TIMEFRAME_CONFIRMATION:
+                try:
+                    one=analyze_market(fetch_frame(symbol,settings.CONFIRMATION_TIMEFRAME))
+                    four=analyze_market(fetch_frame(symbol,settings.TREND_TIMEFRAME))
+                    expected="BULLISH" if bias=="LONG" else "BEARISH"
+                    mtf=f"1h {one['ema_trend']} · 4h {four['ema_trend']}"
+                    if one["ema_trend"]!=expected or four["ema_trend"]!=expected:
+                        action="WAIT"; reasons.append("Higher-timeframe EMA alignment does not confirm.")
+                except Exception as exc:
+                    action="WAIT"; mtf="Unavailable"; reasons.append(f"Higher-timeframe data unavailable: {exc}")
+            news=NewsProvider().get_status(symbol)
+            news_ok,news_reason=news_allows_trade(news)
+            if not news_ok:
+                action="WAIT"; reasons.append(news_reason)
+            return {"symbol":symbol,"price":analysis["price"],"rsi":analysis["rsi"],
+                "score":setup["score"],"bias":bias,"action":action,"timestamp":snap["timestamp"],
+                "mtf":mtf,"news":news.message,"reason":"\\n".join(reasons),"error":None}
+        except Exception as exc:
+            return {"symbol":symbol,"error":str(exc)}
+
+    def run(self):
+        from concurrent.futures import ThreadPoolExecutor,as_completed
+        results={}; total=len(self.symbols)
+        with ThreadPoolExecutor(max_workers=min(5,max(1,total))) as pool:
+            futures={pool.submit(self.scan_one,symbol):symbol for symbol in self.symbols}
+            completed=0
+            for future in as_completed(futures):
+                symbol=futures[future]; results[symbol]=future.result(); completed+=1
+                self.progress.emit(completed,total,symbol)
+        self.completed.emit([results[s] for s in self.symbols if s in results])
 
 class BacktestWorker(QThread):
     completed=Signal(object,object)
@@ -298,7 +306,7 @@ class MainWindow(QMainWindow):
         buttons=QHBoxLayout(); add=QPushButton("Add"); add.clicked.connect(self.add_watch)
         rem=QPushButton("Remove"); rem.clicked.connect(self.remove_watch)
         buttons.addWidget(add); buttons.addWidget(rem); lv.addLayout(buttons); h.addWidget(left,1)
-        right,rv=self.panel("Live watchlist scan","Sequential background scan using the existing analysis engine and fail-closed safety gates.")
+        right,rv=self.panel("Market scanner","Parallel background analysis. Select MT5 Live for connected terminal candles; Yahoo remains the fallback history source.")
         self.market_table=self.table(["Symbol","Description","Asset","Last price","RSI 14","Points","Bias","Action"])
         for symbol in self.watchlist:self.add_market_row(symbol)
         rv.addWidget(self.market_table,1)
@@ -904,7 +912,15 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self,"Empty watchlist","Add at least one market before scanning."); return
         self.scan_button.setEnabled(False); self.scan_button.setText("Scanning…")
         self.scan_status.setText(f"Scanning {len(self.watchlist)} symbols in parallel on 15m data with higher-timeframe and news checks…")
-        self.scan_worker=WatchlistScanWorker(self.watchlist,"15m")
+        payloads={}
+        if self.data_source.currentText()=="MT5 · live":
+            missing=[s for s in self.watchlist if s not in self.mt5_market_data]
+            if missing:
+                self.scan_status.setText("Waiting for live MT5 candles: "+", ".join(missing[:5])); return
+            payloads={s:{"symbol":s,"timeframe":"15m","bars":self.mt5_market_data[s]["bars"],
+                "timestamp":self.mt5_market_data[s]["bars"][-1]["time"],
+                "frame":self.mt5_frame(self.mt5_market_data[s]["bars"])} for s in self.watchlist}
+        self.scan_worker=WatchlistScanWorker(self.watchlist,"15m",payloads)
         self.scan_worker.progress.connect(self.scan_progress)
         self.scan_worker.completed.connect(self.scan_complete)
         self.scan_worker.start()
