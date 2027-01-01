@@ -4,6 +4,7 @@ from datetime import date,datetime
 from zoneinfo import ZoneInfo
 import csv
 import sys
+import math
 from PySide6.QtCore import Qt,QThread,Signal
 from PySide6.QtGui import QColor,QFont
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,
@@ -216,11 +217,26 @@ class MainWindow(QMainWindow):
         except Exception:return RiskProfile()
 
     def initialize_day(self):
-        metrics=self.store.account_metrics(self.profile.starting_balance); today=datetime.now(ZoneInfo(self.profile.reset_timezone)).date().isoformat()
+        metrics=self.store.account_metrics(self.profile.starting_balance)
+        equity=float(metrics.get("equity",self.profile.starting_balance))
+        if not math.isfinite(equity) or equity<0:
+            equity=float(self.profile.starting_balance)
+        today=datetime.now(ZoneInfo(self.profile.reset_timezone)).date().isoformat()
         if self.store.get_setting("risk_day")!=today:
-            self.day_start=metrics["equity"]; self.store.set_setting("risk_day",today); self.store.set_setting("day_start_equity",self.day_start)
-        else:self.day_start=float(self.store.get_setting("day_start_equity",metrics["equity"]))
-        self.peak=max(float(self.store.get_setting("peak_equity",self.profile.starting_balance)),metrics["equity"])
+            self.day_start=equity
+            self.store.set_setting("risk_day",today)
+        else:
+            saved_day_start=self.store.get_setting("day_start_equity",equity)
+            try: saved_day_start=float(saved_day_start)
+            except (TypeError,ValueError): saved_day_start=float("nan")
+            self.day_start=saved_day_start if math.isfinite(saved_day_start) and saved_day_start>=0 else equity
+        self.store.set_setting("day_start_equity",self.day_start)
+        saved_peak=self.store.get_setting("peak_equity",self.profile.starting_balance)
+        try: saved_peak=float(saved_peak)
+        except (TypeError,ValueError): saved_peak=float("nan")
+        if not math.isfinite(saved_peak) or saved_peak<0:
+            saved_peak=float(self.profile.starting_balance)
+        self.peak=max(saved_peak,equity)
         self.store.set_setting("peak_equity",self.peak)
 
     def account(self):
