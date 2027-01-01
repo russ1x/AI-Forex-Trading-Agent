@@ -71,3 +71,12 @@ def test_quote_currency_conversion_is_used():
         tid=s.open_trade("JPY=X","BUY",1000,150,149,152,1,1/150)
         pnl=s.close_trade(tid,151,1/151)
         assert pnl==pytest.approx(1000/151)
+
+
+def test_ema_crossover_signal_values():
+    import pandas as pd
+    from desktop_app.core.backtest import ema_crossover_signals
+    frame=pd.DataFrame({"Close":[float(x) for x in range(1,101)]})
+    signals=ema_crossover_signals(frame,5,20)
+    assert set(signals.unique()).issubset({0,1,-1})
+    assert signals.iloc[-1]==1

@@ -8,7 +8,7 @@ def test_desktop_window_builds_without_network(monkeypatch,tmp_path):
     app=QApplication.instance() or QApplication(["desktop-test"])
     monkeypatch.setattr(main_window,"Store",lambda:Store(tmp_path/"ui.sqlite3"))
     window=main_window.MainWindow()
-    assert window.stack.count()==6
+    assert window.stack.count()==7
     assert window.positions.columnCount()==9
     assert window.journal.columnCount()==9
     window.close()

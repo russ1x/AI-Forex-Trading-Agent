@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QP
 from desktop_app.core.market_data import fetch_market_data,fetch_frame
 from desktop_app.core.risk import RiskProfile,evaluate_account,position_size
 from desktop_app.core.storage import Store
-from desktop_app.ui.chart import CandleChart
+from desktop_app.ui.chart import CandleChart,EquityCurve
 
 STYLE = """
 QWidget{background:#0a1020;color:#e8edf7;font-family:'Segoe UI';font-size:13px}
@@ -66,6 +66,27 @@ class MarketWorker(QThread):
                 "timestamp":snap["timestamp"],"frame":snap["frame"],"analysis":analysis,"setup":setup,
                 "bias":bias,"action":action,"reasons":reasons,"mtf":mtf,"news":status.message},None)
         except Exception as exc:self.completed.emit(None,str(exc))
+
+class BacktestWorker(QThread):
+    completed=Signal(object,object)
+    def __init__(self,config):
+        super().__init__(); self.config=config
+    def run(self):
+        try:
+            from desktop_app.core.backtest import ema_crossover_signals
+            from backtesting.engine import run_signal_backtest
+            c=self.config
+            frame=fetch_frame(c["symbol"],c["timeframe"])
+            signals=ema_crossover_signals(frame,c["fast"],c["slow"])
+            result=run_signal_backtest(frame,signals,starting_cash=c["cash"],fee_bps=c["fee"],
+                slippage_bps=c["slippage"],spread_bps=c["spread"],exposure_fraction=c["exposure"],
+                stop_loss_pct=c["stop"]/100 if c["stop"]>0 else None,
+                take_profit_pct=c["target"]/100 if c["target"]>0 else None)
+            result["equity_curve"]=result["equity_curve"].tolist()
+            result["trades"]=result["trades"][-100:]
+            self.completed.emit(result,None)
+        except Exception as exc:
+            self.completed.emit(None,str(exc))
 
 class MetricCard(QFrame):
     def __init__(self,title):
@@ -130,7 +151,7 @@ class MainWindow(QMainWindow):
         brand=QLabel("◈  AI TRADING DESK"); brand.setObjectName("Brand"); sv.addWidget(brand)
         tag=QLabel("MULTI-MARKET RESEARCH"); tag.setObjectName("Muted"); tag.setStyleSheet("font-size:9px"); sv.addWidget(tag); sv.addSpacing(24)
         self.stack=QStackedWidget(); self.nav=[]
-        for label,i in [("Overview",0),("Markets & watchlist",1),("Open positions",2),("Prop challenge",3),("Trade journal",4),("Settings & data",5)]:
+        for label,i in [("Overview",0),("Markets & watchlist",1),("Open positions",2),("Prop challenge",3),("Trade journal",4),("Backtesting",5),("Settings & data",6)]:
             b=QPushButton(label); b.setObjectName("Nav"); b.setCheckable(True); b.clicked.connect(lambda checked=False,n=i:self.navigate(n))
             self.nav.append(b); sv.addWidget(b)
         sv.addStretch()
@@ -140,7 +161,7 @@ class MainWindow(QMainWindow):
         content=QWidget(); cv=QVBoxLayout(content); cv.setContentsMargins(24,19,24,16); cv.setSpacing(14)
         head=QHBoxLayout(); self.page_title=QLabel("Overview"); self.page_title.setObjectName("PageTitle"); head.addWidget(self.page_title); head.addStretch()
         status=QLabel("PAPER MODE · LOCAL DATABASE"); status.setStyleSheet("color:#77dcb4;background:#112a2a;padding:8px 12px;border-radius:8px;font-size:10px;font-weight:700"); head.addWidget(status); cv.addLayout(head)
-        self.pages=[self.make_overview(),self.make_markets(),self.make_positions(),self.make_challenge(),self.make_journal(),self.make_settings()]
+        self.pages=[self.make_overview(),self.make_markets(),self.make_positions(),self.make_challenge(),self.make_journal(),self.make_backtesting(),self.make_settings()]
         for p in self.pages:self.stack.addWidget(p)
         cv.addWidget(self.stack,1)
         self.footer=QLabel("Ready · Market data is fetched only when requested."); self.footer.setObjectName("Muted"); cv.addWidget(self.footer)
@@ -170,7 +191,7 @@ class MainWindow(QMainWindow):
         lower=QHBoxLayout()
         order,ov=self.panel("Manual paper ticket","A manual simulation only; this does not follow or execute the signal.")
         form=QFormLayout()
-        self.side=QComboBox(); self.side.addItems(["BUY / LONG","SELL / SHORT"])
+        self.side=QComboBox(); self.side.addItems(["BUY / LONG","SELL / SHORT"]); self.side.currentIndexChanged.connect(self.update_order_levels)
         self.quantity=QDoubleSpinBox(); self.quantity.setRange(.000001,100000000); self.quantity.setDecimals(6); self.quantity.setValue(1000)
         self.stop=QDoubleSpinBox(); self.stop.setRange(.000001,100000000); self.stop.setDecimals(6); self.stop.setValue(1.0)
         self.target=QDoubleSpinBox(); self.target.setRange(.000001,100000000); self.target.setDecimals(6); self.target.setValue(1.01)
@@ -239,6 +260,42 @@ class MainWindow(QMainWindow):
         self.journal=self.table(["ID","Opened","Closed","Symbol","Side","Quantity","Entry","Exit","P/L"]); pv.addWidget(self.journal,1)
         v.addWidget(p); return page
 
+    def make_backtesting(self):
+        page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0); v.setSpacing(12)
+        p,pv=self.panel("Historical strategy test","Uses the repository OHLC backtesting engine. EMA crossover signals execute at the next bar open.")
+        form=QFormLayout()
+        self.bt_symbol=QComboBox(); self.bt_symbol.addItems(self.watchlist)
+        self.bt_tf=QComboBox(); self.bt_tf.addItems(["15m","1h","4h","1d"]); self.bt_tf.setCurrentText("1h")
+        self.bt_fast=QSpinBox(); self.bt_fast.setRange(2,200); self.bt_fast.setValue(20)
+        self.bt_slow=QSpinBox(); self.bt_slow.setRange(3,400); self.bt_slow.setValue(50)
+        self.bt_cash=QDoubleSpinBox(); self.bt_cash.setRange(100,100000000); self.bt_cash.setDecimals(2); self.bt_cash.setValue(10000)
+        self.bt_fee=QDoubleSpinBox(); self.bt_fee.setRange(0,100); self.bt_fee.setDecimals(2); self.bt_fee.setValue(1)
+        self.bt_slippage=QDoubleSpinBox(); self.bt_slippage.setRange(0,100); self.bt_slippage.setDecimals(2); self.bt_slippage.setValue(1)
+        self.bt_spread=QDoubleSpinBox(); self.bt_spread.setRange(0,100); self.bt_spread.setDecimals(2); self.bt_spread.setValue(1)
+        self.bt_exposure=QDoubleSpinBox(); self.bt_exposure.setRange(1,100); self.bt_exposure.setDecimals(1); self.bt_exposure.setValue(50)
+        self.bt_stop=QDoubleSpinBox(); self.bt_stop.setRange(0,50); self.bt_stop.setDecimals(2); self.bt_stop.setValue(.5)
+        self.bt_target=QDoubleSpinBox(); self.bt_target.setRange(0,100); self.bt_target.setDecimals(2); self.bt_target.setValue(1.0)
+        for label,w in [("Instrument",self.bt_symbol),("Timeframe",self.bt_tf),("Fast EMA period",self.bt_fast),
+            ("Slow EMA period",self.bt_slow),("Starting cash (USD)",self.bt_cash),("Fee per side (bps)",self.bt_fee),
+            ("Slippage per side (bps)",self.bt_slippage),("Spread (bps)",self.bt_spread),
+            ("Exposure (% of equity)",self.bt_exposure),("Stop loss (%) · 0 disables",self.bt_stop),
+            ("Take profit (%) · 0 disables",self.bt_target)]:form.addRow(label,w)
+        pv.addLayout(form)
+        self.bt_run=QPushButton("Run historical test"); self.bt_run.setObjectName("Primary"); self.bt_run.clicked.connect(self.run_backtest); pv.addWidget(self.bt_run)
+        v.addWidget(p)
+        summary=QHBoxLayout(); self.bt_cards=[]
+        for name in ["Net return","Max drawdown","Trades","Win rate","Profit factor"]:
+            card=MetricCard(name); self.bt_cards.append(card); summary.addWidget(card)
+        v.addLayout(summary)
+        chart,cv=self.panel("Equity curve","Simulated account equity through the tested bars")
+        self.bt_chart=EquityCurve(); cv.addWidget(self.bt_chart); v.addWidget(chart,2)
+        trades,tv=self.panel("Backtest trades","Most recent completed trades from this run")
+        self.bt_table=self.table(["Direction","Entry","Exit","Units","Net P/L","Exit reason"])
+        tv.addWidget(self.bt_table,1); v.addWidget(trades,2)
+        self.bt_status=QLabel("No backtest has been run. Historical results do not predict future performance.")
+        self.bt_status.setObjectName("Muted"); self.bt_status.setWordWrap(True); v.addWidget(self.bt_status)
+        return page
+
     def make_settings(self):
         page=QWidget(); v=QVBoxLayout(page); v.setContentsMargins(0,0,0,0)
         p,pv=self.panel("System integrity and limitations")
@@ -255,12 +312,43 @@ class MainWindow(QMainWindow):
         info=QLabel(text); info.setWordWrap(True); info.setStyleSheet("color:#b5c2d6;font-size:13px"); pv.addWidget(info); v.addWidget(p); v.addStretch(); return page
 
     def navigate(self,i):
-        self.stack.setCurrentIndex(i); names=["Overview","Markets & watchlist","Open positions","Prop challenge","Trade journal","Settings & data"]
+        self.stack.setCurrentIndex(i); names=["Overview","Markets & watchlist","Open positions","Prop challenge","Trade journal","Backtesting","Settings & data"]
         self.page_title.setText(names[i])
         for j,b in enumerate(self.nav):b.setChecked(i==j)
         if i==2:self.refresh_positions()
         if i==3:self.refresh_challenge()
         if i==4:self.refresh_journal()
+
+    def run_backtest(self):
+        if self.bt_worker and self.bt_worker.isRunning():return
+        if self.bt_slow.value()<=self.bt_fast.value():
+            QMessageBox.warning(self,"Invalid EMA periods","Slow EMA must be greater than fast EMA."); return
+        config={"symbol":self.bt_symbol.currentText(),"timeframe":self.bt_tf.currentText(),
+            "fast":self.bt_fast.value(),"slow":self.bt_slow.value(),"cash":self.bt_cash.value(),
+            "fee":self.bt_fee.value(),"slippage":self.bt_slippage.value(),"spread":self.bt_spread.value(),
+            "exposure":self.bt_exposure.value()/100,"stop":self.bt_stop.value(),"target":self.bt_target.value()}
+        self.bt_run.setEnabled(False); self.bt_run.setText("Running…")
+        self.bt_status.setText("Downloading OHLC history and running next-bar simulation…")
+        self.bt_worker=BacktestWorker(config); self.bt_worker.completed.connect(self.backtest_complete); self.bt_worker.start()
+
+    def backtest_complete(self,result,error):
+        self.bt_run.setEnabled(True); self.bt_run.setText("Run historical test")
+        if error:
+            self.bt_status.setText("Backtest failed: "+error); QMessageBox.warning(self,"Backtest failed",error); return
+        pf=result["profit_factor"]
+        self.bt_cards[0].set_value(f'{result["total_return_pct"]:+.2f}%',"Net of modeled costs",
+            "#58d3a1" if result["total_return_pct"]>=0 else "#f07883")
+        self.bt_cards[1].set_value(f'{result["max_drawdown_pct"]:.2f}%',"Peak-to-trough")
+        self.bt_cards[2].set_value(str(result["trades_count"]),f'{result["winning_trades"]} wins · {result["losing_trades"]} losses')
+        self.bt_cards[3].set_value(f'{result["win_rate_pct"]:.1f}%',"Winning trades")
+        self.bt_cards[4].set_value("∞" if pf==float("inf") else f"{pf:.2f}","Gross profit / gross loss")
+        self.bt_chart.set_values(result["equity_curve"])
+        rows=result["trades"]; self.bt_table.setRowCount(len(rows))
+        for i,t in enumerate(rows):
+            vals=[t["direction"],f'{t["entry_price"]:.6f}',f'{t["exit_price"]:.6f}',f'{t["units"]:.4f}',
+                f'USD {t["net_pnl"]:+,.2f}',t["exit_reason"]]
+            for j,x in enumerate(vals):self.bt_table.setItem(i,j,QTableWidgetItem(str(x)))
+        self.bt_status.setText(f'{config if False else ""}Backtest complete · {result["bars"]} bars · start USD {result["starting_cash"]:,.2f} · end USD {result["ending_equity"]:,.2f}. {result["note"]}')
 
     def fetch_selected(self):
         if self.worker and self.worker.isRunning():return
@@ -290,13 +378,18 @@ class MainWindow(QMainWindow):
         closed=self.store.mark_symbol(result["symbol"],bars[-1]["close"],bars[-1]["low"],bars[-1]["high"],rate)
         self.data_status.setText(f"{result['symbol']} · {result['timeframe']} · {result['timestamp']} · {len(frame)} candles · Yahoo feed may be delayed")
         if closed:self.data_status.setText(self.data_status.text()+f" · {len(closed)} paper position(s) closed by stop/target")
-        distance=max(float(a.get("atr") or 0)*1.5,a["price"]*.0001)
-        if self.side.currentIndex()==0:
-            self.stop.setValue(max(.000001,a["price"]-distance)); self.target.setValue(a["price"]+distance*2)
-        else:
-            self.stop.setValue(a["price"]+distance); self.target.setValue(max(.000001,a["price"]-distance*2))
+        self.update_order_levels()
         self.footer.setText("Analysis complete · no live order route exists · confluence points are not probability.")
         self.refresh_all()
+
+    def update_order_levels(self):
+        if not self.snapshot or not self.analysis:return
+        price=float(self.analysis["price"])
+        distance=max(float(self.analysis.get("atr") or 0)*1.5,price*.0001)
+        if self.side.currentIndex()==0:
+            self.stop.setValue(max(.000001,price-distance)); self.target.setValue(price+distance*2)
+        else:
+            self.stop.setValue(price+distance); self.target.setValue(max(.000001,price-distance*2))
 
     def quote_rate(self,symbol,price):
         return 1.0/price if symbol=="JPY=X" and price>0 else 1.0
@@ -324,6 +417,9 @@ class MainWindow(QMainWindow):
         if side=="BUY" and not stop<entry<target:QMessageBox.warning(self,"Invalid levels","BUY requires stop < entry < target."); return
         if side=="SELL" and not target<entry<stop:QMessageBox.warning(self,"Invalid levels","SELL requires target < entry < stop."); return
         if qty<spec.minimum_quantity:QMessageBox.warning(self,"Quantity too small",f"Minimum quantity is {spec.minimum_quantity}."); return
+        steps=qty/spec.quantity_step
+        if abs(steps-round(steps))>1e-7:
+            QMessageBox.warning(self,"Invalid quantity increment",f"Quantity must be a multiple of {spec.quantity_step}."); return
         m=self.account(); state=self.risk_state(m)
         if not state["allowed"]:QMessageBox.warning(self,"Risk guard blocked","\n".join(state["reasons"])); return
         rate=self.quote_rate(symbol,entry); cash_risk=abs(entry-stop)*qty*spec.point_value*rate
