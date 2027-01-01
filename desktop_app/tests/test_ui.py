@@ -13,5 +13,14 @@ def test_desktop_window_builds_without_network(monkeypatch,tmp_path):
     assert window.bt_run.isEnabled()
     assert window.positions.columnCount()==9
     assert window.journal.columnCount()==9
+    assert window.market_table.columnCount()==8
+    assert window.scan_button.isEnabled()
+    window.scan_complete([{"symbol":"EURUSD=X","price":1.1,"rsi":52.5,"score":75,
+        "bias":"LONG","action":"WAIT","timestamp":"2027-01-02T00:00:00Z",
+        "mtf":"Unavailable","news":"No verified calendar","reason":"Safety gate blocked entry","error":None}])
+    row=next(i for i in range(window.market_table.rowCount())
+             if window.market_table.item(i,0).text()=="EURUSD=X")
+    assert window.market_table.item(row,7).text()=="WAIT"
+
     window.close()
     app.processEvents()
