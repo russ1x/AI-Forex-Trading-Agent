@@ -215,7 +215,7 @@ class BacktestWorker(QThread):
             from backtesting.engine import run_signal_backtest
             c=self.config
             frame=fetch_frame(c["symbol"],c["timeframe"])
-            minimum=max(c["slow"]+8,30)
+            minimum=max(int((c["slow"]+1)/0.70)+1,30)
             if len(frame)<minimum:
                 raise ValueError(
                     f"Only {len(frame)} candles were returned. At least {minimum} are required "
