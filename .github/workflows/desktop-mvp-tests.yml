@@ -43,3 +43,11 @@ jobs:
           if (!(Test-Path "dist/AITradingDesk/AITradingDesk.exe")) {
             throw "PyInstaller did not create dist/AITradingDesk/AITradingDesk.exe"
           }
+
+      - name: Upload portable Windows desktop build
+        uses: actions/upload-artifact@v4
+        with:
+          name: AITradingDesk-Windows-Portable
+          path: dist/AITradingDesk/
+          if-no-files-found: error
+          retention-days: 14
