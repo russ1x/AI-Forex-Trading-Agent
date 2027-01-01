@@ -536,7 +536,7 @@ class MainWindow(QMainWindow):
             if payload and payload.get("bars"):
                 last=payload["bars"][-1]
                 last["close"]=q["mid"]; last["high"]=max(last["high"],q["mid"]); last["low"]=min(last["low"],q["mid"])
-            if self.chart.bars:
+            if getattr(self,"chart_symbol",None)==symbol and self.chart.bars:
                 self.chart.set_live_price(q["mid"])
 
     def mt5_bars_received(self,payload):
@@ -548,6 +548,7 @@ class MainWindow(QMainWindow):
         s=pd.Series(closes,dtype=float)
         e20=s.ewm(span=20,adjust=False).mean().tolist()
         e50=s.ewm(span=50,adjust=False).mean().tolist()
+        self.chart_symbol=symbol
         self.chart.set_data(bars,e20,e50)
         self.data_status.setText(f"MT5 LIVE · {symbol} · {payload['timeframe']} · {len(bars)} candles · terminal feed")
         q=self.mt5_quotes.get(symbol)
@@ -692,6 +693,7 @@ class MainWindow(QMainWindow):
             self.data_status.setText("Data unavailable: "+error); self.footer.setText("Analysis stopped; no paper order was placed.")
             QMessageBox.warning(self,"Market data unavailable",error); return
         self.snapshot=result; self.analysis=result["analysis"]; self.setup=result["setup"]
+        self.chart_symbol=result["symbol"]
         frame=result["frame"]; bars=result["bars"]
         closes=frame["Close"].astype(float)
         self.chart.set_data(bars,closes.ewm(span=20,adjust=False).mean().tail(len(bars)).tolist(),
