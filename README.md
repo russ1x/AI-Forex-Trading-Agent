@@ -4,6 +4,24 @@ A free-first research and **paper-trading-only** Python project for scanning For
 
 > **Important:** This is a research prototype, not a profitable strategy, financial advice, or production trading system. A confluence score is a rule-based points score, not a probability. Live broker execution is deliberately not implemented or enabled.
 
+
+## Desktop workstation (Windows)
+
+The repository includes a PySide6 desktop application with a dark multi-page interface, OHLC candlestick chart, market watchlist scanner, configurable prop-style risk dashboard, paper positions, trade journal, CSV export and historical EMA-crossover backtesting. It reuses the repository analysis, confluence, risk and OHLC backtesting modules. Live broker execution is not implemented.
+
+To run locally with Python 3.11:
+
+```powershell
+py -3.11 -m venv .venv
+.venv\\Scripts\\activate
+python -m pip install -r requirements.txt -r desktop_app/requirements.txt
+python -m desktop_app.app
+```
+
+For the prebuilt Windows portable application, open the [GitHub Actions workflow](https://github.com/russ1x/AI-Forex-Trading-Agent/actions/workflows/desktop-mvp-tests.yml), select the latest successful run for the `desktop-mvp` branch, and download the `AITradingDesk-Windows-Portable` artifact. GitHub keeps these build artifacts for a limited period; they are not permanent releases.
+
+See [desktop_app/README.md](desktop_app/README.md) for build and setup details, and the limitations below before relying on any simulated results.
+
 ## Included
 
 - Yahoo Finance OHLCV adapter for a starter set of FX, futures and crypto tickers.

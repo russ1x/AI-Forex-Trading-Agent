@@ -513,7 +513,7 @@ class MainWindow(QMainWindow):
         dialog.setWindowTitle(f"Modify protection · Position #{trade_id}")
         dialog.setMinimumWidth(380)
         layout=QVBoxLayout(dialog)
-        note=QLabel(f'{trade["symbol"]} · {trade["side"]} · Entry {trade["entry"]:.6f}\\n'
+        note=QLabel(f'{trade["symbol"]} · {trade["side"]} · Entry {trade["entry"]:.6f}\n'
                     "Only the stop and target are changed. Quantity and entry remain unchanged.")
         note.setWordWrap(True)
         layout.addWidget(note)
