@@ -50,6 +50,8 @@ QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
 """
 
 DEFAULT_WATCHLIST=["EURUSD=X","GBPUSD=X","JPY=X","GC=F","CL=F","ES=F","NQ=F","BTC-USD","ETH-USD","SOL-USD"]
+DEFAULT_MT5_SYMBOLS={"EURUSD=X":"EURUSD","GBPUSD=X":"GBPUSD","JPY=X":"USDJPY","GC=F":"XAUUSD",
+    "CL=F":"USOIL","ES=F":"US500","NQ=F":"NAS100","BTC-USD":"BTCUSD","ETH-USD":"ETHUSD","SOL-USD":"SOLUSD"}
 LABELS={"EURUSD=X":"EUR/USD","GBPUSD=X":"GBP/USD","JPY=X":"USD/JPY","GC=F":"Gold Futures","CL=F":"Crude Oil",
 "ES=F":"S&P 500 Futures","NQ=F":"Nasdaq Futures","YM=F":"Dow Futures","BTC-USD":"Bitcoin","ETH-USD":"Ethereum","SOL-USD":"Solana"}
 
@@ -188,7 +190,8 @@ class MainWindow(QMainWindow):
         self.watchlist=self.store.get_setting("watchlist",DEFAULT_WATCHLIST)
         if not isinstance(self.watchlist,list): self.watchlist=list(DEFAULT_WATCHLIST)
         self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None; self.bt_worker=None; self.scan_worker=None; self.position_worker=None
-        self.mt5_worker=None; self.mt5_account=None; self.mt5_quotes={}; self.mt5_market_data={}; self.mt5_account_type="Broker / prop firm"
+        self.mt5_worker=None; self.mt5_account=None; self.mt5_quotes={}; self.mt5_market_data={}
+        self.mt5_credentials=None; self.mt5_symbol_map={}
         self.initialize_day(); self.build_ui(); self.refresh_all()
 
     def load_profile(self):
@@ -260,6 +263,7 @@ class MainWindow(QMainWindow):
         v.addLayout(row)
         bar=QHBoxLayout(); self.symbol=QComboBox(); self.symbol.addItems(self.watchlist); self.symbol.setMinimumWidth(150)
         self.tf=QComboBox(); self.tf.addItems(["15m","1h","4h","1d"])
+        self.tf.currentTextChanged.connect(self.mt5_timeframe_changed)
         self.data_source=QComboBox(); self.data_source.addItems(["Yahoo · delayed","MT5 · live"]); self.data_source.setMinimumWidth(145)
         self.live_quote_label=QLabel("No live quote"); self.live_quote_label.setObjectName("Muted")
         self.fetch_button=QPushButton("↻  Analyse market"); self.fetch_button.setObjectName("Primary"); self.fetch_button.clicked.connect(self.fetch_selected)
@@ -415,8 +419,12 @@ class MainWindow(QMainWindow):
         self.mt5_password=QLineEdit(); self.mt5_password.setEchoMode(QLineEdit.EchoMode.Password); self.mt5_password.setPlaceholderText("Trading password")
         self.mt5_server=QLineEdit(); self.mt5_server.setPlaceholderText("Exact server name shown in MT5")
         self.mt5_path=QLineEdit(); self.mt5_path.setPlaceholderText("Optional terminal64.exe path")
+        self.mt5_symbols=QLineEdit()
+        self.mt5_symbols.setText(", ".join(f"{k}:{v}" for k,v in DEFAULT_MT5_SYMBOLS.items()))
+        self.mt5_symbols.setPlaceholderText("Yahoo symbol:broker symbol, e.g. EURUSD=X:EURUSD")
         form.addRow("Connection type",self.mt5_account_type); form.addRow("Account login",self.mt5_login)
         form.addRow("Password",self.mt5_password); form.addRow("Server",self.mt5_server); form.addRow("Terminal path",self.mt5_path)
+        form.addRow("Broker symbol map",self.mt5_symbols)
         pv.addLayout(form)
         actions=QHBoxLayout(); self.mt5_connect_button=QPushButton("Connect MT5"); self.mt5_connect_button.setObjectName("Primary")
         self.mt5_connect_button.clicked.connect(self.connect_mt5)
@@ -432,6 +440,7 @@ class MainWindow(QMainWindow):
         note=QLabel("LOCAL PAPER: trades stay in this app's SQLite journal and never reach a broker.\n\n"
             "MT5 LIVE DATA: quotes and candles come from your connected terminal; account metrics and open positions are read-only. "
             "This first connection does not send, modify or close broker orders.\n\n"
+            "BROKER SYMBOL MAP: map each app symbol to the exact name shown in your MT5 Market Watch. Broker suffixes such as .a, _pro or m are common; edit the mapping before connecting.\n\n"
             "PROP FIRMS: connect using the MT5 login/server issued by your firm. The firm must actually support MT5; "
             "cTrader and proprietary platforms require separate adapters. Configure the firm's exact daily loss, overall drawdown, "
             "trailing rules and reset timezone in Prop challenge.\n\n"
@@ -447,10 +456,24 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self,"Connection details required","Enter the MT5 account number, trading password and exact server name.")
             return
         credentials={"login":login,"password":password,"server":server,"path":self.mt5_path.text().strip()}
+        symbol_map={}
+        for entry in self.mt5_symbols.text().split(","):
+            if ":" not in entry: continue
+            local,broker=entry.split(":",1)
+            if local.strip() and broker.strip(): symbol_map[local.strip()]=broker.strip()
+        if not symbol_map:
+            QMessageBox.warning(self,"Broker symbol map required","Add at least one local-symbol:broker-symbol mapping."); return
+        self.mt5_symbol_map=symbol_map
+        self.mt5_credentials=credentials
         self.mt5_account_type_label=self.mt5_account_type.currentText()
         self.mt5_connect_button.setEnabled(False); self.mt5_connect_button.setText("Connecting…")
         self.mt5_status.setText("Starting MT5 terminal connection…")
-        self.mt5_worker=MT5StreamWorker(credentials,self.watchlist,self.tf.currentText(),self)
+        self.start_mt5_worker()
+        self.mt5_password.clear()
+
+    def start_mt5_worker(self):
+        if not getattr(self,"mt5_credentials",None): return
+        self.mt5_worker=MT5StreamWorker(self.mt5_credentials,self.mt5_symbol_map,self.tf.currentText(),self)
         self.mt5_worker.connected.connect(self.mt5_connected)
         self.mt5_worker.quotes.connect(self.mt5_quotes_received)
         self.mt5_worker.bars.connect(self.mt5_bars_received)
@@ -458,7 +481,13 @@ class MainWindow(QMainWindow):
         self.mt5_worker.failed.connect(self.mt5_error)
         self.mt5_worker.disconnected.connect(self.mt5_disconnected)
         self.mt5_worker.start()
-        self.mt5_password.clear()
+
+    def mt5_timeframe_changed(self,value):
+        if self.mt5_worker and self.mt5_worker.isRunning() and getattr(self,"mt5_credentials",None):
+            self.mt5_status.setText(f"Switching MT5 live candle stream to {value}…")
+            self.mt5_worker.stop()
+            self.mt5_market_data.clear()
+            self.start_mt5_worker()
 
     def mt5_connected(self,details):
         self.mt5_connect_button.setEnabled(False); self.mt5_disconnect_button.setEnabled(True)
@@ -481,6 +510,10 @@ class MainWindow(QMainWindow):
             row=row_by_symbol.get(symbol)
             if row is not None and self.market_table.item(row,3):
                 self.market_table.item(row,3).setText(f"{q['mid']:.6f}")
+            payload=self.mt5_market_data.get(symbol)
+            if payload and payload.get("bars"):
+                last=payload["bars"][-1]
+                last["close"]=q["mid"]; last["high"]=max(last["high"],q["mid"]); last["low"]=min(last["low"],q["mid"])
             if self.chart.bars:
                 self.chart.set_live_price(q["mid"])
 
@@ -519,6 +552,7 @@ class MainWindow(QMainWindow):
         if self.mt5_worker and self.mt5_worker.isRunning():
             self.mt5_worker.stop()
         self.mt5_worker=None; self.mt5_account=None; self.mt5_quotes.clear(); self.mt5_market_data.clear()
+        self.mt5_credentials=None; self.mt5_symbol_map={}
         self.mt5_connect_button.setEnabled(True); self.mt5_connect_button.setText("Connect MT5")
         self.mt5_disconnect_button.setEnabled(False)
         self.mt5_status.setText("Disconnected.")

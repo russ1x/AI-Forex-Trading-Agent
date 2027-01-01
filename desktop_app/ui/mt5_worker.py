@@ -12,10 +12,10 @@ class MT5StreamWorker(QThread):
     failed = Signal(str)
     disconnected = Signal()
 
-    def __init__(self, credentials, symbols, timeframe="15m", parent=None):
+    def __init__(self, credentials, symbol_map, timeframe="15m", parent=None):
         super().__init__(parent)
         self.credentials = dict(credentials)
-        self.symbols = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        self.symbol_map = {str(k):str(v).strip() for k,v in dict(symbol_map).items() if str(v).strip()}
         self.timeframe = timeframe
         self._mt5 = None
 
@@ -43,8 +43,8 @@ class MT5StreamWorker(QThread):
             info = mt5.account_info()
             if info is None:
                 raise RuntimeError(f"MT5 account information unavailable: {mt5.last_error()}")
-            for symbol in self.symbols:
-                mt5.symbol_select(symbol, True)
+            for broker_symbol in self.symbol_map.values():
+                mt5.symbol_select(broker_symbol, True)
             self.connected.emit({
                 "login": int(info.login), "server": str(info.server),
                 "company": str(info.company), "name": str(getattr(info, "name", "")),
@@ -57,9 +57,9 @@ class MT5StreamWorker(QThread):
             while not self.isInterruptionRequested():
                 now = time.monotonic()
                 quote_batch = {}
-                for symbol in self.symbols:
+                for symbol,broker_symbol in self.symbol_map.items():
                     try:
-                        tick = mt5.symbol_info_tick(symbol)
+                        tick = mt5.symbol_info_tick(broker_symbol)
                         if tick is not None:
                             quote_batch[symbol] = normalize_tick(symbol, tick)
                     except Exception:
@@ -67,12 +67,12 @@ class MT5StreamWorker(QThread):
                 if quote_batch:
                     self.quotes.emit(quote_batch)
                 if now - last_bars >= 4.0:
-                    for symbol in self.symbols:
+                    for symbol,broker_symbol in self.symbol_map.items():
                         try:
-                            rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, 220)
+                            rates = mt5.copy_rates_from_pos(broker_symbol, timeframe, 0, 220)
                             normalized = normalize_rates(rates)
                             if normalized:
-                                self.bars.emit({"symbol": symbol, "timeframe": self.timeframe,
+                                self.bars.emit({"symbol": symbol, "broker_symbol":broker_symbol, "timeframe": self.timeframe,
                                                 "bars": normalized, "received_at": time.time()})
                         except Exception:
                             continue
