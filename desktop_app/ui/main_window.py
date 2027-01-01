@@ -71,8 +71,16 @@ class MarketWorker(QThread):
             bias=setup["direction"]; action=bias; reasons=list(setup["reasons"]); mtf="Not required"
             if bias in {"LONG","SHORT"} and settings.REQUIRE_MULTI_TIMEFRAME_CONFIRMATION:
                 try:
-                    one=analyze_market(fetch_frame(self.symbol,settings.CONFIRMATION_TIMEFRAME))
-                    four=analyze_market(fetch_frame(self.symbol,settings.TREND_TIMEFRAME))
+                    if self.market_payload is not None:
+                        higher=self.market_payload.get("mtf",{})
+                        one_frame=higher.get(settings.CONFIRMATION_TIMEFRAME)
+                        four_frame=higher.get(settings.TREND_TIMEFRAME)
+                        if one_frame is None or four_frame is None:
+                            raise RuntimeError("MT5 higher-timeframe candles are not ready; signal held at WAIT.")
+                        one=analyze_market(one_frame); four=analyze_market(four_frame)
+                    else:
+                        one=analyze_market(fetch_frame(self.symbol,settings.CONFIRMATION_TIMEFRAME))
+                        four=analyze_market(fetch_frame(self.symbol,settings.TREND_TIMEFRAME))
                     expected="BULLISH" if bias=="LONG" else "BEARISH"
                     mtf=f"1h {one['ema_trend']} · 4h {four['ema_trend']}"
                     if one["ema_trend"]!=expected or four["ema_trend"]!=expected:
@@ -105,8 +113,16 @@ class WatchlistScanWorker(QThread):
             bias=setup["direction"]; action=bias; reasons=list(setup["reasons"]); mtf="Not required"
             if bias in {"LONG","SHORT"} and settings.REQUIRE_MULTI_TIMEFRAME_CONFIRMATION:
                 try:
-                    one=analyze_market(fetch_frame(symbol,settings.CONFIRMATION_TIMEFRAME))
-                    four=analyze_market(fetch_frame(symbol,settings.TREND_TIMEFRAME))
+                    if symbol in self.market_payloads:
+                        higher=snap.get("mtf",{})
+                        one_frame=higher.get(settings.CONFIRMATION_TIMEFRAME)
+                        four_frame=higher.get(settings.TREND_TIMEFRAME)
+                        if one_frame is None or four_frame is None:
+                            raise RuntimeError("MT5 higher-timeframe candles are not ready; signal held at WAIT.")
+                        one=analyze_market(one_frame); four=analyze_market(four_frame)
+                    else:
+                        one=analyze_market(fetch_frame(symbol,settings.CONFIRMATION_TIMEFRAME))
+                        four=analyze_market(fetch_frame(symbol,settings.TREND_TIMEFRAME))
                     expected="BULLISH" if bias=="LONG" else "BEARISH"
                     mtf=f"1h {one['ema_trend']} · 4h {four['ema_trend']}"
                     if one["ema_trend"]!=expected or four["ema_trend"]!=expected:
@@ -510,7 +526,7 @@ class MainWindow(QMainWindow):
             row=row_by_symbol.get(symbol)
             if row is not None and self.market_table.item(row,3):
                 self.market_table.item(row,3).setText(f"{q['mid']:.6f}")
-            payload=self.mt5_market_data.get(symbol)
+            payload=self.mt5_market_data.get(symbol,{}).get(self.tf.currentText())
             if payload and payload.get("bars"):
                 last=payload["bars"][-1]
                 last["close"]=q["mid"]; last["high"]=max(last["high"],q["mid"]); last["low"]=min(last["low"],q["mid"])
@@ -519,8 +535,8 @@ class MainWindow(QMainWindow):
 
     def mt5_bars_received(self,payload):
         symbol=payload["symbol"]; bars=payload["bars"]
-        self.mt5_market_data[symbol]=payload
-        if symbol!=self.symbol.currentText() or self.data_source.currentText()!="MT5 · live": return
+        self.mt5_market_data.setdefault(symbol,{})[payload["timeframe"]]=payload
+        if symbol!=self.symbol.currentText() or self.data_source.currentText()!="MT5 · live" or payload["timeframe"]!=self.tf.currentText(): return
         closes=[b["close"] for b in bars]
         import pandas as pd
         s=pd.Series(closes,dtype=float)
@@ -626,15 +642,19 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():return
         symbol=self.symbol.currentText(); timeframe=self.tf.currentText(); payload=None
         if self.data_source.currentText()=="MT5 · live":
-            payload=self.mt5_market_data.get(symbol)
+            payload=self.mt5_market_data.get(symbol,{}).get(timeframe)
             if not self.mt5_worker or not self.mt5_worker.isRunning():
                 QMessageBox.warning(self,"MT5 is not connected","Connect an MT5 terminal in Settings & data first."); return
             if payload is None:
                 self.data_status.setText("Waiting for MT5 history snapshot for "+symbol); return
             if payload["timeframe"]!=timeframe:
                 self.data_status.setText(f"MT5 stream currently uses {payload['timeframe']}. Reconnect after selecting {timeframe}."); return
+            higher={}
+            for tf_name in ("1h","4h"):
+                higher_payload=self.mt5_market_data.get(symbol,{}).get(tf_name)
+                if higher_payload:higher[tf_name]=self.mt5_frame(higher_payload["bars"])
             payload={"symbol":symbol,"timeframe":timeframe,"bars":payload["bars"],
-                "timestamp":payload["bars"][-1]["time"],"frame":self.mt5_frame(payload["bars"])}
+                "timestamp":payload["bars"][-1]["time"],"frame":self.mt5_frame(payload["bars"]),"mtf":higher}
         self.fetch_button.setEnabled(False); self.fetch_button.setText("Analysing…")
         self.data_status.setText("Running analysis and safety checks in background…")
         self.worker=MarketWorker(symbol,timeframe,payload)
@@ -972,15 +992,18 @@ class MainWindow(QMainWindow):
         if self.data_source.currentText()=="MT5 · live":
             if not self.mt5_worker or not self.mt5_worker.isRunning():
                 self.scan_status.setText("Connect MT5 before scanning the live feed."); return
-            missing=[s for s in self.watchlist if s not in self.mt5_market_data]
+            missing=[s for s in self.watchlist if timeframe not in self.mt5_market_data.get(s,{})]
             if missing:
                 self.scan_status.setText("Waiting for live MT5 candles: "+", ".join(missing[:5])); return
-            wrong=[s for s in self.watchlist if self.mt5_market_data[s]["timeframe"]!=timeframe]
-            if wrong:
-                self.scan_status.setText(f"MT5 is still preparing {timeframe} candles. Wait for the first full snapshot."); return
-            payloads={s:{"symbol":s,"timeframe":timeframe,"bars":self.mt5_market_data[s]["bars"],
-                "timestamp":self.mt5_market_data[s]["bars"][-1]["time"],
-                "frame":self.mt5_frame(self.mt5_market_data[s]["bars"])} for s in self.watchlist}
+            payloads={}
+            for symbol in self.watchlist:
+                current=self.mt5_market_data[symbol][timeframe]
+                higher={}
+                for tf_name in ("1h","4h"):
+                    higher_payload=self.mt5_market_data.get(symbol,{}).get(tf_name)
+                    if higher_payload:higher[tf_name]=self.mt5_frame(higher_payload["bars"])
+                payloads[symbol]={"symbol":symbol,"timeframe":timeframe,"bars":current["bars"],
+                    "timestamp":current["bars"][-1]["time"],"frame":self.mt5_frame(current["bars"]),"mtf":higher}
         self.scan_button.setEnabled(False); self.scan_button.setText("Scanning…")
         self.scan_status.setText(f"Scanning {len(self.watchlist)} symbols in parallel on {timeframe} data…")
         self.scan_worker=WatchlistScanWorker(self.watchlist,timeframe,payloads)

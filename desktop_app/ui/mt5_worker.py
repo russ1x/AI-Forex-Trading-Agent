@@ -17,6 +17,7 @@ class MT5StreamWorker(QThread):
         self.credentials = dict(credentials)
         self.symbol_map = {str(k):str(v).strip() for k,v in dict(symbol_map).items() if str(v).strip()}
         self.timeframe = timeframe
+        self.timeframes = list(dict.fromkeys([timeframe,"1h","4h"]))
         self._mt5 = None
 
     def run(self):
@@ -68,14 +69,16 @@ class MT5StreamWorker(QThread):
                     self.quotes.emit(quote_batch)
                 if now - last_bars >= 4.0:
                     for symbol,broker_symbol in self.symbol_map.items():
-                        try:
-                            rates = mt5.copy_rates_from_pos(broker_symbol, timeframe, 0, 220)
-                            normalized = normalize_rates(rates)
-                            if normalized:
-                                self.bars.emit({"symbol": symbol, "broker_symbol":broker_symbol, "timeframe": self.timeframe,
-                                                "bars": normalized, "received_at": time.time()})
-                        except Exception:
-                            continue
+                        for tf_name in self.timeframes:
+                            try:
+                                tf_constant=timeframe_constant(mt5,tf_name)
+                                rates = mt5.copy_rates_from_pos(broker_symbol, tf_constant, 0, 220)
+                                normalized = normalize_rates(rates)
+                                if normalized:
+                                    self.bars.emit({"symbol": symbol, "broker_symbol":broker_symbol, "timeframe": tf_name,
+                                                    "bars": normalized, "received_at": time.time()})
+                            except Exception:
+                                continue
                     last_bars = now
                 if now - last_account >= 2.0:
                     try:
