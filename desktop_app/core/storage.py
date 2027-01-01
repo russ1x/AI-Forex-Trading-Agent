@@ -2,6 +2,7 @@
 import json, sqlite3, math
 from pathlib import Path
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 class Store:
     def __init__(self,path=None):
@@ -100,6 +101,19 @@ class Store:
                     db.execute("UPDATE trades SET last_price=?,quote_to_account_rate=? WHERE id=?",
                                (last_price,rate,row["id"]))
         return closed
+
+    def trading_days(self,timezone_name="UTC"):
+        """Count distinct calendar days on which at least one paper trade was opened."""
+        zone=ZoneInfo(timezone_name)
+        with self.connect() as db:
+            rows=db.execute("SELECT created_at FROM trades").fetchall()
+        days=set()
+        for row in rows:
+            stamp=datetime.fromisoformat(str(row["created_at"]))
+            if stamp.tzinfo is None:
+                stamp=stamp.replace(tzinfo=timezone.utc)
+            days.add(stamp.astimezone(zone).date().isoformat())
+        return len(days)
 
     def account_metrics(self,starting_balance):
         rows=self.list_trades()

@@ -1,6 +1,7 @@
 """Main PySide6 workstation. Execution is paper-only."""
 from __future__ import annotations
-from datetime import date
+from datetime import date,datetime
+from zoneinfo import ZoneInfo
 import csv
 import sys
 from PySide6.QtCore import Qt,QThread,Signal
@@ -156,7 +157,7 @@ class MainWindow(QMainWindow):
         except Exception:return RiskProfile()
 
     def initialize_day(self):
-        metrics=self.store.account_metrics(self.profile.starting_balance); today=date.today().isoformat()
+        metrics=self.store.account_metrics(self.profile.starting_balance); today=datetime.now(ZoneInfo(self.profile.reset_timezone)).date().isoformat()
         if self.store.get_setting("risk_day")!=today:
             self.day_start=metrics["equity"]; self.store.set_setting("risk_day",today); self.store.set_setting("day_start_equity",self.day_start)
         else:self.day_start=float(self.store.get_setting("day_start_equity",metrics["equity"]))
@@ -169,7 +170,8 @@ class MainWindow(QMainWindow):
         return m
 
     def risk_state(self,m):
-        return evaluate_account(self.profile,m["balance"],m["equity"],self.day_start,self.peak,m["open_positions"])
+        days=self.store.trading_days(self.profile.reset_timezone)
+        return evaluate_account(self.profile,m["balance"],m["equity"],self.day_start,self.peak,m["open_positions"],days)
 
     def panel(self,title,subtitle=None):
         f=QFrame(); f.setObjectName("Panel"); v=QVBoxLayout(f); v.setContentsMargins(15,13,15,13); v.setSpacing(9)
@@ -293,9 +295,15 @@ class MainWindow(QMainWindow):
         self.risk=QDoubleSpinBox(); self.risk.setRange(.01,5); self.risk.setDecimals(2); self.risk.setSingleStep(.05)
         self.maxpos=QSpinBox(); self.maxpos.setRange(1,50)
         self.mode=QComboBox(); self.mode.addItems(["Static","Trailing"])
+        self.min_days=QSpinBox(); self.min_days.setRange(0,100)
+        self.reset_tz=QComboBox(); self.reset_tz.setEditable(True)
+        self.reset_tz.addItems(["UTC","Asia/Tashkent","Europe/Moscow","Europe/London","America/New_York"])
         for label,w in [("Starting balance (USD)",self.start),("Daily loss limit (%)",self.daily),
             ("Maximum loss (%)",self.maxloss),("Profit target (%)",self.goal),("Risk per trade (%)",self.risk),
-            ("Maximum open positions",self.maxpos),("Maximum drawdown model",self.mode)]:form.addRow(label,w)
+            ("Maximum open positions",self.maxpos),("Maximum drawdown model",self.mode),
+            ("Minimum trading days",self.min_days),("Daily reset timezone",self.reset_tz)]:form.addRow(label,w)
+        policy=QLabel("News-event safety: FAIL-CLOSED. If the economic-calendar feed is unavailable or unverified, directional signals remain WAIT.")
+        policy.setWordWrap(True); policy.setStyleSheet("color:#e6bd71;padding:7px 2px;"); pv.addWidget(policy)
         pv.addLayout(form); save=QPushButton("Save account rules"); save.setObjectName("Primary"); save.clicked.connect(self.save_profile); pv.addWidget(save)
         v.addWidget(p)
         status,sv=self.panel("Account status","Calculated from closed and floating paper P/L.")
@@ -508,17 +516,32 @@ class MainWindow(QMainWindow):
 
     def save_profile(self):
         p=RiskProfile(self.start.value(),self.daily.value(),self.maxloss.value(),self.goal.value(),
-                      self.risk.value(),self.maxpos.value(),self.mode.currentText().lower())
+                      self.risk.value(),self.maxpos.value(),self.mode.currentText().lower(),
+                      self.min_days.value(),self.reset_tz.currentText().strip())
         try:p.validate()
         except ValueError as exc:QMessageBox.warning(self,"Invalid profile",str(exc)); return
-        self.profile=p; self.store.set_setting("risk_profile",p.to_dict()); self.initialize_day(); self.refresh_all()
-        QMessageBox.information(self,"Saved","Account rules saved and applied to future paper entries.")
+        previous=self.profile
+        self.profile=p; self.store.set_setting("risk_profile",p.to_dict())
+        if (p.starting_balance!=previous.starting_balance or p.reset_timezone!=previous.reset_timezone):
+            metrics=self.store.account_metrics(p.starting_balance)
+            self.day_start=metrics["equity"]; self.peak=metrics["equity"]
+            today=datetime.now(ZoneInfo(p.reset_timezone)).date().isoformat()
+            self.store.set_setting("risk_day",today)
+            self.store.set_setting("day_start_equity",self.day_start)
+            self.store.set_setting("peak_equity",self.peak)
+        else:
+            self.initialize_day()
+        self.refresh_all()
+        QMessageBox.information(self,"Saved","Account rules saved. The daily loss reset now follows the selected timezone.")
 
     def populate_profile(self):
         self.start.setValue(self.profile.starting_balance); self.daily.setValue(self.profile.daily_loss_pct)
         self.maxloss.setValue(self.profile.max_loss_pct); self.goal.setValue(self.profile.profit_target_pct)
         self.risk.setValue(self.profile.risk_per_trade_pct); self.maxpos.setValue(self.profile.max_positions)
         self.mode.setCurrentText(self.profile.drawdown_mode.title())
+        self.min_days.setValue(self.profile.minimum_trading_days)
+        if self.reset_tz.findText(self.profile.reset_timezone)<0:self.reset_tz.addItem(self.profile.reset_timezone)
+        self.reset_tz.setCurrentText(self.profile.reset_timezone)
 
     def refresh_all(self):
         m=self.account(); today=m["equity"]-self.day_start
@@ -587,11 +610,13 @@ class MainWindow(QMainWindow):
         progress=max(0,min(100,(m["equity"]-self.profile.starting_balance)/
             max(.000001,s["target"]-self.profile.starting_balance)*100))
         status="ENTRY PERMITTED" if s["allowed"] else "ENTRY BLOCKED"
+        days_text=f"Minimum trading days: {s['trading_days']} / {s['minimum_trading_days']} · {'MET' if s['minimum_trading_days_met'] else 'PENDING'}"
         reasons="\n".join(s["reasons"]) if s["reasons"] else "No account-level guardrail has been breached."
         self.challenge.setText(f"{status}\nBalance USD {m['balance']:,.2f} · Equity USD {m['equity']:,.2f}\n"
             f"Today's P/L USD {today:+,.2f} · Daily drawdown {s['daily_drawdown_pct']:.2f}%\n"
             f"Daily floor USD {s['daily_floor']:,.2f} · Max loss floor USD {s['max_floor']:,.2f}\n"
-            f"Profit target USD {s['target']:,.2f} · Peak drawdown {s['peak_drawdown_pct']:.2f}%\n\n{reasons}")
+            f"Profit target USD {s['target']:,.2f} · Peak drawdown {s['peak_drawdown_pct']:.2f}%\n"
+            f"{days_text} · Reset: {self.profile.reset_timezone}\n\n{reasons}")
         self.progress.setValue(int(progress)); self.progress.setFormat(f"Profit-target progress · {progress:.1f}%")
 
     def scan_watchlist(self):

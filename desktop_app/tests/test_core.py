@@ -99,3 +99,22 @@ def test_storage_rejects_non_finite_trade_values():
             s.open_trade("EURUSD=X","BUY",float("inf"),1.1,1.09,1.12)
         with pytest.raises(ValueError):
             s.close_trade(999,float("nan"))
+
+def test_profile_minimum_days_and_timezone_validation():
+    with pytest.raises(ValueError):RiskProfile(minimum_trading_days=-1).validate()
+    with pytest.raises(ValueError):RiskProfile(reset_timezone="Not/A_Real_Zone").validate()
+    p=RiskProfile(minimum_trading_days=5,reset_timezone="Asia/Tashkent")
+    p.validate()
+    state=evaluate_account(p,10000,10000,10000,10000,0,3)
+    assert state["trading_days"]==3 and not state["minimum_trading_days_met"]
+
+def test_trading_days_use_selected_timezone():
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(Path(d)/"days.db")
+        first=s.open_trade("EURUSD=X","BUY",1000,1.1,1.09,1.12)
+        second=s.open_trade("GBPUSD=X","BUY",1000,1.25,1.24,1.27)
+        with s.connect() as db:
+            db.execute("UPDATE trades SET created_at='2027-01-01 20:00:00' WHERE id=?",(first,))
+            db.execute("UPDATE trades SET created_at='2027-01-02 02:00:00' WHERE id=?",(second,))
+        assert s.trading_days("UTC")==2
+        assert s.trading_days("Asia/Tashkent")==1
