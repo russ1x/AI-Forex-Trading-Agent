@@ -533,9 +533,15 @@ class MainWindow(QMainWindow):
 
     def mt5_account_received(self,account):
         self.mt5_account=account
-        positions=account["positions"]
+        self.connection_badge.setText(f"●  MT5 · {account['mode']}")
+        if self.stack.currentIndex()==6:self.render_mt5_account()
+        if self.stack.currentIndex()==3:self.refresh_challenge()
+
+    def render_mt5_account(self):
+        if not self.mt5_account:return
+        account=self.mt5_account; positions=account["positions"]
         self.mt5_account_detail.setText(
-            f"{account['name']} · {account['company']} · {account['server']} · {account['mode']}\n"
+            f"{account['name']} · {account['company']} · {account['server']} · {account['mode']} · {self.mt5_account_type_label}\n"
             f"Login {account['login']} · {account['currency']} · Leverage 1:{account['leverage']}\n"
             f"Balance {account['currency']} {account['balance']:,.2f}   Equity {account['currency']} {account['equity']:,.2f}   "
             f"Floating P/L {account['currency']} {account['profit']:+,.2f}   Free margin {account['currency']} {account['free_margin']:,.2f}")
@@ -583,6 +589,7 @@ class MainWindow(QMainWindow):
         elif i==2:self.refresh_positions()
         elif i==3:self.refresh_challenge()
         elif i==4:self.refresh_journal()
+        elif i==6:self.render_mt5_account()
 
     def run_backtest(self):
         if self.bt_worker and self.bt_worker.isRunning():return
@@ -927,16 +934,33 @@ class MainWindow(QMainWindow):
 
     def refresh_challenge(self):
         if not hasattr(self,"challenge"):return
-        m=self.account(); s=self.risk_state(m); today=m["equity"]-self.day_start
+        source="LOCAL PAPER"
+        if self.mt5_account:
+            account=self.mt5_account; login=str(account["login"])
+            key="mt5_profile_"+login+"_"+account["server"].replace(" ","_")
+            today_key=datetime.now(ZoneInfo(self.profile.reset_timezone)).date().isoformat()
+            if self.store.get_setting(key+"_date")!=today_key:
+                self.store.set_setting(key+"_date",today_key)
+                self.store.set_setting(key+"_day_start",account["equity"])
+            day_start=float(self.store.get_setting(key+"_day_start",account["equity"]))
+            peak=max(float(self.store.get_setting(key+"_peak",account["equity"])),account["equity"])
+            self.store.set_setting(key+"_peak",peak)
+            m={"balance":account["balance"],"equity":account["equity"],"open_positions":len(account["positions"])}
+            s=evaluate_account(self.profile,m["balance"],m["equity"],day_start,peak,m["open_positions"],0)
+            today=m["equity"]-day_start; source="MT5 READ-ONLY"
+            days_text=f"Minimum trading days: not yet synced · configured minimum {s['minimum_trading_days']} (conservative)"
+        else:
+            m=self.account(); s=self.risk_state(m); today=m["equity"]-self.day_start
+            days_text=f"Minimum trading days: {s['trading_days']} / {s['minimum_trading_days']} · {'MET' if s['minimum_trading_days_met'] else 'PENDING'}"
         progress=max(0,min(100,(m["equity"]-self.profile.starting_balance)/
             max(.000001,s["target"]-self.profile.starting_balance)*100))
         status="ENTRY PERMITTED" if s["allowed"] else "ENTRY BLOCKED"
-        days_text=f"Minimum trading days: {s['trading_days']} / {s['minimum_trading_days']} · {'MET' if s['minimum_trading_days_met'] else 'PENDING'}"
         reasons="\n".join(s["reasons"]) if s["reasons"] else "No account-level guardrail has been breached."
-        self.challenge.setText(f"{status}\nBalance USD {m['balance']:,.2f} · Equity USD {m['equity']:,.2f}\n"
-            f"Today's P/L USD {today:+,.2f} · Daily drawdown {s['daily_drawdown_pct']:.2f}%\n"
-            f"Daily floor USD {s['daily_floor']:,.2f} · Max loss floor USD {s['max_floor']:,.2f}\n"
-            f"Profit target USD {s['target']:,.2f} · Peak drawdown {s['peak_drawdown_pct']:.2f}%\n"
+        currency=self.mt5_account["currency"] if self.mt5_account and source=="MT5 READ-ONLY" else "USD"
+        self.challenge.setText(f"{status} · {source}\nBalance {currency} {m['balance']:,.2f} · Equity {currency} {m['equity']:,.2f}\n"
+            f"Today's P/L {currency} {today:+,.2f} · Daily drawdown {s['daily_drawdown_pct']:.2f}%\n"
+            f"Daily floor {currency} {s['daily_floor']:,.2f} · Max loss floor {currency} {s['max_floor']:,.2f}\n"
+            f"Profit target {currency} {s['target']:,.2f} · Peak drawdown {s['peak_drawdown_pct']:.2f}%\n"
             f"{days_text} · Reset: {self.profile.reset_timezone}\n\n{reasons}")
         self.progress.setValue(int(progress)); self.progress.setFormat(f"Profit-target progress · {progress:.1f}%")
 
@@ -944,17 +968,22 @@ class MainWindow(QMainWindow):
         if self.scan_worker and self.scan_worker.isRunning():return
         if not self.watchlist:
             QMessageBox.information(self,"Empty watchlist","Add at least one market before scanning."); return
-        self.scan_button.setEnabled(False); self.scan_button.setText("Scanning…")
-        self.scan_status.setText(f"Scanning {len(self.watchlist)} symbols in parallel on 15m data with higher-timeframe and news checks…")
-        payloads={}
+        timeframe=self.tf.currentText(); payloads={}
         if self.data_source.currentText()=="MT5 · live":
+            if not self.mt5_worker or not self.mt5_worker.isRunning():
+                self.scan_status.setText("Connect MT5 before scanning the live feed."); return
             missing=[s for s in self.watchlist if s not in self.mt5_market_data]
             if missing:
                 self.scan_status.setText("Waiting for live MT5 candles: "+", ".join(missing[:5])); return
-            payloads={s:{"symbol":s,"timeframe":"15m","bars":self.mt5_market_data[s]["bars"],
+            wrong=[s for s in self.watchlist if self.mt5_market_data[s]["timeframe"]!=timeframe]
+            if wrong:
+                self.scan_status.setText(f"MT5 is still preparing {timeframe} candles. Wait for the first full snapshot."); return
+            payloads={s:{"symbol":s,"timeframe":timeframe,"bars":self.mt5_market_data[s]["bars"],
                 "timestamp":self.mt5_market_data[s]["bars"][-1]["time"],
                 "frame":self.mt5_frame(self.mt5_market_data[s]["bars"])} for s in self.watchlist}
-        self.scan_worker=WatchlistScanWorker(self.watchlist,"15m",payloads)
+        self.scan_button.setEnabled(False); self.scan_button.setText("Scanning…")
+        self.scan_status.setText(f"Scanning {len(self.watchlist)} symbols in parallel on {timeframe} data…")
+        self.scan_worker=WatchlistScanWorker(self.watchlist,timeframe,payloads)
         self.scan_worker.progress.connect(self.scan_progress)
         self.scan_worker.completed.connect(self.scan_complete)
         self.scan_worker.start()
