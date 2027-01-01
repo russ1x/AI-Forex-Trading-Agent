@@ -69,7 +69,7 @@ jobs:
           $compiler = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
           if (!(Test-Path $compiler)) { throw "Inno Setup compiler not found at $compiler" }
           & $compiler desktop_app\installer.iss
-          if (!(Test-Path "installer_output/AITradingDesk-Setup-0.3.0.exe")) {
+          if (!(Test-Path "installer_output/AITradingDesk-Setup-0.4.0.exe")) {
             throw "Inno Setup did not create the installer executable"
           }
 
@@ -78,6 +78,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AITradingDesk-Windows-Installer
-          path: installer_output/AITradingDesk-Setup-0.3.0.exe
+          path: installer_output/AITradingDesk-Setup-0.4.0.exe
           if-no-files-found: error
           retention-days: 90

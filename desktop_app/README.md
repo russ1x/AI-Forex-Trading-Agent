@@ -1,6 +1,6 @@
 # AI Trading Terminal — Desktop Workstation
 
-**Current desktop release: 0.3.0**
+**Current desktop release: 0.4.0**
 
 A PySide6 desktop research application integrated with this repository's market-data provider, analysis engine, confluence scoring, risk metadata and backtesting engine.
 
@@ -35,7 +35,8 @@ If your prop firm uses cTrader or its own platform rather than MT5, this connect
 
 ## Included
 
-- Reworked dark terminal interface with a compact live connection header, sharper typography, higher-contrast panels and streamlined data controls.
+- Refined dark terminal with a stronger visual hierarchy, elevated metric cards, clearer navigation, smooth page transitions and scroll-safe workspaces.
+- Interactive candlestick chart with a hover crosshair and OHLC/time details.
 - Optional Windows MetaTrader 5 bridge for live bid/ask quotes, current and higher-timeframe OHLC candles, account equity/balance/margin and broker/prop-firm open-position monitoring. Credentials are not written to the app database.
 - Parallel watchlist analysis and lazy page refreshes to reduce interface stalls and unnecessary table redraws.
 - Custom OHLC candlestick chart with EMA 20 and EMA 50 overlays.
@@ -48,7 +49,8 @@ If your prop firm uses cTrader or its own platform rather than MT5, this connect
 - On-demand refresh of every open position's latest 15-minute market mark, with protective stop/target simulation and position-level stop/target editing.
 - Conservative candle fills: stops are assumed before targets when both are touched; gaps through stops fill at the candle open; a candle that began before a trade was opened is not used to trigger that new trade's protective levels.
 - Candle-range stop/target simulation. If both levels are reached in one candle, the stop is assumed to happen first.
-- Historical EMA 20/50 crossover backtest using the repository's next-bar OHLC backtesting engine. Fees, slippage, spread, exposure and stop/target assumptions can be configured.
+- EMA 20/50 trend-regime backtest using next-bar OHLC execution, configurable fees, slippage, spread, exposure and stop/target assumptions.
+- Chronological 70/30 training and out-of-sample report, with expectancy, average trade result, loss streak and drawdown diagnostics.
 - Windows build script for a PyInstaller application folder and an optional Inno Setup installer definition.
 
 ## Build a Windows application
@@ -63,4 +65,4 @@ MetaTrader 5 is the preferred live source when a supported MT5 terminal/account 
 
 Starter instrument specifications must be checked against the actual broker's contract terms. Paper P/L is gross and does not fully account for commissions, spread, financing, swaps, margin, liquidation, slippage, latency, roll effects or execution quality. The prop-style account page is configurable but is not a certified copy of any firm's rules.
 
-The EMA crossover backtest is a basic research benchmark, not evidence of a profitable strategy. Historical outcomes do not predict future performance. Live broker order execution is deliberately not implemented in this connection release. Local paper trades remain separate from broker positions.
+The EMA trend-regime backtest is a basic research benchmark, not evidence of a profitable strategy. Its fixed 70/30 hold-out is a single chronological validation, not walk-forward optimization. Maximum drawdown is measured on bar-close equity and may miss intrabar drawdown; OHLC simulation cannot reproduce tick ordering, liquidity, queue position or live execution. Historical outcomes do not predict future performance. Live broker order execution is deliberately not implemented in this connection release. Local paper trades remain separate from broker positions.

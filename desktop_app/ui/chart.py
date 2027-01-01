@@ -86,8 +86,8 @@ class CandleChart(QWidget):
             index=min(len(self.bars)-1,max(0,int((point.x()-plot.left())/max(1,plot.width())*len(self.bars))))
             bar=self.bars[index]
             self.setToolTip(
-                f"{bar.get('time','')}\\n"
-                f"O {float(bar['open']):.6f}  H {float(bar['high']):.6f}\\n"
+                f"{bar.get('time','')}\n"
+                f"O {float(bar['open']):.6f}  H {float(bar['high']):.6f}\n"
                 f"L {float(bar['low']):.6f}  C {float(bar['close']):.6f}"
             )
         else:
