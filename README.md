@@ -1,46 +1,106 @@
-# AI Forex Trading Agent
+# AI Multi-Market Trading Agent
 
-An independent research and development project exploring autonomous AI-driven Forex market analysis and trading.
+A free-first research and **paper-trading-only** Python project for scanning Forex, futures, commodities and crypto. It is designed to prefer `WAIT` when evidence is weak or required safety information is missing.
 
-## Vision
+> **Important:** This is a research prototype, not a profitable strategy, financial advice, or production trading system. A confluence score is a rule-based points score, not a probability. Live broker execution is deliberately not implemented or enabled.
 
-The goal is to develop an intelligent trading agent capable of interpreting market conditions, identifying trading opportunities, making reasoned decisions, and managing positions through predefined risk controls.
+## Included
 
-## Planned Architecture
+- Yahoo Finance OHLCV adapter for a starter set of FX, futures and crypto tickers.
+- EMA, RSI and ATR indicators.
+- Basic swing structure, BOS, three-candle FVG, liquidity-sweep and premium/discount approximations.
+- Approximate volume profile using candle volume.
+- Weighted confluence scoring with visible bullish and bearish points.
+- News fail-safe: by default, a missing verified news feed blocks new signals from becoming actionable.
+- Position sizing with explicit instrument multipliers and currency conversion checks.
+- JSON paper ledger, paper-position monitoring and a repeating scanner/paper loop.
+- A basic next-bar backtest harness and unit tests for core calculations and paper-ledger behaviour.
+- Explicit unavailable-status interfaces for macro fundamentals and real order-flow data; missing data is not fabricated.
 
-- **Market Data:** Collect and process Forex price data.
-- **Market Analysis:** Analyse price action, trends, volatility and market structure.
-- **Decision Engine:** Evaluate BUY, SELL or WAIT scenarios.
-- **Risk Management:** Calculate position sizing, stop-loss and take-profit.
-- **Trade Management:** Monitor positions and evaluate exit conditions.
-- **Backtesting:** Evaluate strategies using historical data.
-- **Paper Trading:** Test autonomous decisions without risking real capital.
+## Important data limitations
 
-## Development Roadmap
+- Yahoo data may be delayed, incomplete, rate-limited or revised. It is not a guaranteed real-time execution feed.
+- Spot Forex is decentralized. Yahoo volume is not global traded volume and must not be described as consolidated bid/ask volume.
+- This build does **not** have exchange-grade footprint, bid/ask delta, CVD, absorption or a consolidated order book.
+- The volume profile allocates each candle's reported volume to its typical price. It is an approximation, not tick-level Market Profile.
+- The ICT/SMC routines are transparent mechanical approximations. They do not reproduce a discretionary institutional methodology.
+- The scanner uses 1h and 4h EMA alignment as a hard confirmation gate when the 15m setup is otherwise actionable. It is a simple alignment check, not a complete multi-timeframe strategy.
+- Futures point values are included as starter metadata. Verify current contract specifications, roll behaviour, trading hours and margin requirements before relying on any futures simulation.
+- Paper results omit some real-world costs and execution effects. They cannot establish live profitability.
 
-- [ ] Establish Python project architecture.
-- [ ] Implement Forex market data collection.
-- [ ] Develop technical market analysis.
-- [ ] Build the AI decision-making layer.
-- [ ] Implement risk management.
-- [ ] Develop historical backtesting.
-- [ ] Integrate demo-account execution.
-- [ ] Evaluate and document performance.
+## Setup in GitHub Codespaces
 
-## Technology
+Open the repository terminal at the project root and run:
 
-Planned technologies:
+```bash
+python -m pip install -r requirements.txt
+```
 
-- Python
-- Pandas and NumPy
-- Machine Learning
-- MetaTrader 5 integration
-- AI language models
+Run the unit tests:
 
-## Current Status
+```bash
+python -m pytest -q
+```
 
-Early development stage. Features are planned and will be implemented and tested incrementally.
+Scan Forex (default):
 
-## Disclaimer
+```bash
+python main.py scan
+```
 
-This project is for educational and research purposes. It does not guarantee profitable trading. All automated strategies must be thoroughly tested in simulated environments before any live deployment.
+Scan another market group:
+
+```bash
+python main.py scan --market commodities
+python main.py scan --market indices
+python main.py scan --market crypto
+python main.py scan --market all
+```
+
+Scan selected Yahoo tickers:
+
+```bash
+python main.py scan --symbols EURUSD=X BTC-USD GC=F
+```
+
+Run the repeating scanner and paper-position monitor every 15 minutes (stop with Ctrl+C):
+
+```bash
+python main.py run --market forex --interval-minutes 15
+```
+
+Show the paper ledger:
+
+```bash
+python main.py paper-status
+```
+
+Update any existing paper positions from the latest downloaded candles:
+
+```bash
+python main.py paper-monitor
+```
+
+To request paper execution from a scan, add `--paper-execute`:
+
+```bash
+python main.py scan --market forex --paper-execute
+```
+
+**By default the news filter is enabled and fail-closed.** No verified economic-calendar adapter is included yet, so actionable setups are held at `WAIT`. This is intentional. Do not disable the news filter merely to make trades appear. For research-only signal inspection without the news gate, you can set `export NEWS_FILTER_ENABLED=false` in the Codespaces terminal; the output will state that event risk was not screened. Do not do this for unattended paper execution. Paper execution is always simulated. The repeating `run` command requests paper execution internally, but all score, multi-timeframe, news and risk gates must pass first.
+
+## Current scanner logic
+
+The initial score is built from five rule-based components: swing trend (25), EMA alignment (25), liquidity sweep (20), RSI context (15), and approximate volume-profile location (15). The highest directional point total must meet `MINIMUM_SIGNAL_SCORE`. Opposing points are shown separately. This score has not been statistically calibrated.
+
+## Roadmap before any live-trading discussion
+
+1. Add independently verified multi-timeframe confirmation and data-quality checks.
+2. Integrate a reliable economic calendar and macro-event classifier; retain fail-closed behaviour.
+3. Add a real futures data adapter and clearly scoped exchange order-flow data.
+4. Add order blocks, session logic and robust instrument-specific execution specifications.
+5. Build walk-forward and out-of-sample backtests with realistic spread, fees, slippage, funding, roll and latency assumptions.
+6. Paper trade over a meaningful sample and compare results against simple benchmarks.
+7. Audit risk limits, failure modes and operational monitoring.
+
+No stage guarantees profitability. Do not connect this prototype to a live account.
