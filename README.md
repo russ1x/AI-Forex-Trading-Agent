@@ -7,9 +7,9 @@ A free-first research and **paper-trading-only** Python project for scanning For
 
 ## Desktop workstation (Windows)
 
-The repository includes a PySide6 desktop application with a dark multi-page interface, OHLC candlestick chart, market watchlist scanner, configurable prop-style risk dashboard, paper positions, trade journal, CSV export and historical EMA-crossover backtesting. It reuses the repository analysis, confluence, risk and OHLC backtesting modules. Live broker execution is not implemented.
+The `desktop-mvp` branch includes a PySide6 desktop application with a dark multi-page workspace, OHLC candlestick chart, watchlist scanner, existing analysis-engine integration, prop-style risk dashboard, paper positions, protective stop/target management, trade journal with CSV export and an EMA crossover backtest screen.
 
-To run locally with Python 3.11:
+Run locally on Windows with Python 3.11 from the repository root:
 
 ```powershell
 py -3.11 -m venv .venv
@@ -18,37 +18,9 @@ python -m pip install -r requirements.txt -r desktop_app/requirements.txt
 python -m desktop_app.app
 ```
 
-For the prebuilt Windows portable application, open the [GitHub Actions workflow](https://github.com/russ1x/AI-Forex-Trading-Agent/actions/workflows/desktop-mvp-tests.yml), select the latest successful run for the `desktop-mvp` branch, and download the `AITradingDesk-Windows-Portable` artifact. GitHub keeps these build artifacts for a limited period; they are not permanent releases.
+A portable Windows build is produced by the [GitHub Actions workflow](https://github.com/russ1x/AI-Forex-Trading-Agent/actions/workflows/desktop-mvp-tests.yml). Open the latest successful run on `desktop-mvp` and download the `AITradingDesk-Windows-Portable` artifact. CI artifacts expire after a limited retention period; they are not permanent releases. For a local build or optional installer, see [desktop_app/README.md](desktop_app/README.md).
 
-See [desktop_app/README.md](desktop_app/README.md) for build and setup details, and the limitations below before relying on any simulated results.
-
-## Included
-
-- Yahoo Finance OHLCV adapter for a starter set of FX, futures and crypto tickers.
-- EMA, RSI and ATR indicators.
-- Basic swing structure, BOS, three-candle FVG, liquidity-sweep and premium/discount approximations.
-- Approximate volume profile using candle volume.
-- Weighted confluence scoring with visible bullish and bearish points.
-- News fail-safe: by default, a missing verified news feed blocks new signals from becoming actionable.
-- Position sizing with explicit instrument multipliers and currency conversion checks.
-- JSON paper ledger, paper-position monitoring and a repeating scanner/paper loop.
-- A basic next-bar backtest harness and unit tests for core calculations and paper-ledger behaviour.
-- Explicit unavailable-status interfaces for macro fundamentals and real order-flow data; missing data is not fabricated.
-
-## Desktop workstation
-
-The `desktop-mvp` branch also includes a PySide6 desktop application with a dark multi-page workspace, candlestick chart, watchlist, existing analysis-engine integration, prop-style risk dashboard, paper positions, trade journal and an EMA crossover backtest screen.
-
-On Windows, from the repository root:
-
-```powershell
-py -3.11 -m venv .venv
-.venv\Scripts\activate
-pip install -r desktop_app/requirements.txt
-python -m desktop_app.app
-```
-
-See [desktop_app/README.md](desktop_app/README.md) for setup and packaging notes. The desktop app remains paper-only, uses Yahoo Finance data on request, and keeps the existing fail-closed news gate.
+The desktop application is paper-only. It uses Yahoo Finance OHLCV on request, and its prop-style settings are configurable simulations rather than certified copies of any firm's rules. Live broker execution is not implemented or enabled.
 
 ## Important data limitations
 
