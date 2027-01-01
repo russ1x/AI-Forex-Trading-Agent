@@ -568,11 +568,14 @@ class MainWindow(QMainWindow):
             f"Login {account['login']} · {account['currency']} · Leverage 1:{account['leverage']}\n"
             f"Balance {account['currency']} {account['balance']:,.2f}   Equity {account['currency']} {account['equity']:,.2f}   "
             f"Floating P/L {account['currency']} {account['profit']:+,.2f}   Free margin {account['currency']} {account['free_margin']:,.2f}")
-        for table in (self.mt5_positions_table,self.mt5_positions_overview):
-            table.setRowCount(len(positions))
-            for i,p in enumerate(positions):
-                values=[p["ticket"],p["symbol"],p["side"],p["volume"],p["entry"],p["mark"],p["stop"],p["target"],p["profit"]]
-                for j,value in enumerate(values): table.setItem(i,j,QTableWidgetItem(str(value)))
+        signature=tuple(tuple(p[k] for k in ("ticket","symbol","side","volume","entry","mark","stop","target","profit")) for p in positions)
+        if signature!=getattr(self,"_mt5_position_signature",None):
+            self._mt5_position_signature=signature
+            for table in (self.mt5_positions_table,self.mt5_positions_overview):
+                table.setRowCount(len(positions))
+                for i,p in enumerate(positions):
+                    values=[p["ticket"],p["symbol"],p["side"],p["volume"],p["entry"],p["mark"],p["stop"],p["target"],p["profit"]]
+                    for j,value in enumerate(values): table.setItem(i,j,QTableWidgetItem(str(value)))
 
     def mt5_error(self,message):
         self.mt5_status.setText("MT5: "+message)
