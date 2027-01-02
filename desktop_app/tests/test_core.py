@@ -279,3 +279,51 @@ def test_ema_signal_generation_does_not_look_ahead():
     first = ema_crossover_signals(original, 5, 20)
     second = ema_crossover_signals(altered, 5, 20)
     assert first.iloc[:70].equals(second.iloc[:70])
+
+
+def test_market_universe_groups_and_custom_symbols():
+    from desktop_app.core.market_universe import MARKET_GROUPS, symbols_for_group, market_group
+    assert "XAUUSD" in symbols_for_group("Metals")
+    assert "CL=F" in symbols_for_group("Energy")
+    assert "NQ=F" in symbols_for_group("Indices")
+    assert "BTC-USD" in symbols_for_group("Crypto")
+    all_symbols = symbols_for_group("All markets")
+    assert len(all_symbols) == len(set(all_symbols))
+    assert market_group("XAUUSD") == "Metals"
+    with pytest.raises(ValueError):
+        symbols_for_group("Not a real group")
+
+
+def test_opportunity_ranking_only_ranks_unblocked_candidates():
+    from desktop_app.core.market_universe import rank_opportunities
+    results = [
+        {"symbol":"EURUSD=X","action":"LONG","score":82,"order_flow":{"available":False}},
+        {"symbol":"GC=F","action":"SHORT","score":91,"order_flow":{"available":True}},
+        {"symbol":"NQ=F","action":"WAIT","score":99,"order_flow":{"available":True}},
+        {"symbol":"BTC-USD","action":"LONG","score":65,"order_flow":{"available":False}},
+    ]
+    ranked = rank_opportunities(results, minimum_score=70)
+    assert ranked[0]["symbol"] == "GC=F" and ranked[0]["opportunity_rank"] == 1
+    assert ranked[1]["symbol"] == "EURUSD=X" and ranked[1]["opportunity_rank"] == 2
+    assert all(item["opportunity_rank"] is None for item in ranked[2:])
+
+
+def test_mt5_order_flow_uses_only_explicit_trade_flags():
+    from analysis.order_flow import summarize_mt5_ticks
+    ticks = [
+        {"flags":32,"volume_real":2.0,"volume":2},
+        {"flags":64,"volume_real":1.0,"volume":1},
+        {"flags":2,"volume_real":50.0,"volume":50},
+        {"flags":96,"volume_real":5.0,"volume":5},
+    ]
+    flow = summarize_mt5_ticks(ticks)
+    assert flow["available"]
+    assert flow["buy_volume"] == 2 and flow["sell_volume"] == 1
+    assert flow["delta"] == 1 and flow["imbalance"] == pytest.approx(1/3)
+    assert flow["classified_ticks"] == 2 and flow["unknown_ticks"] == 2
+
+
+def test_mt5_order_flow_reports_unavailable_without_classified_ticks():
+    from analysis.order_flow import summarize_mt5_ticks
+    flow = summarize_mt5_ticks([{"flags":2,"volume_real":0,"volume":10}])
+    assert not flow["available"] and flow["delta"] is None
