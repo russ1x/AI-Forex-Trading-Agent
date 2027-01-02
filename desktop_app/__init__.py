@@ -1,0 +1,1 @@
+"""Desktop trading research application."""

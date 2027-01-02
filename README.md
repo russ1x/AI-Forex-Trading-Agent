@@ -4,18 +4,23 @@ A free-first research and **paper-trading-only** Python project for scanning For
 
 > **Important:** This is a research prototype, not a profitable strategy, financial advice, or production trading system. A confluence score is a rule-based points score, not a probability. Live broker execution is deliberately not implemented or enabled.
 
-## Included
 
-- Yahoo Finance OHLCV adapter for a starter set of FX, futures and crypto tickers.
-- EMA, RSI and ATR indicators.
-- Basic swing structure, BOS, three-candle FVG, liquidity-sweep and premium/discount approximations.
-- Approximate volume profile using candle volume.
-- Weighted confluence scoring with visible bullish and bearish points.
-- News fail-safe: by default, a missing verified news feed blocks new signals from becoming actionable.
-- Position sizing with explicit instrument multipliers and currency conversion checks.
-- JSON paper ledger, paper-position monitoring and a repeating scanner/paper loop.
-- A basic next-bar backtest harness and unit tests for core calculations and paper-ledger behaviour.
-- Explicit unavailable-status interfaces for macro fundamentals and real order-flow data; missing data is not fabricated.
+## Desktop workstation (Windows)
+
+The `desktop-mvp` branch includes a PySide6 desktop application with a dark multi-page workspace, OHLC candlestick chart, watchlist scanner, existing analysis-engine integration, prop-style risk dashboard, paper positions, protective stop/target management, trade journal with CSV export and an EMA crossover backtest screen.
+
+Run locally on Windows with Python 3.11 from the repository root:
+
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements.txt -r desktop_app/requirements.txt
+python -m desktop_app.app
+```
+
+A portable Windows build is produced by the [GitHub Actions workflow](https://github.com/russ1x/AI-Forex-Trading-Agent/actions/workflows/desktop-mvp-tests.yml). Open the latest successful run on `desktop-mvp` and download either `AITradingDesk-Windows-Installer` (the install wizard) or `AITradingDesk-Windows-Portable` (the application folder). CI artifacts expire after a limited retention period; they are not permanent releases. For a local build or optional installer, see [desktop_app/README.md](desktop_app/README.md).
+
+The desktop application is paper-only. It uses Yahoo Finance OHLCV on request, and its prop-style settings are configurable simulations rather than certified copies of any firm's rules. Live broker execution is not implemented or enabled.
 
 ## Important data limitations
 
