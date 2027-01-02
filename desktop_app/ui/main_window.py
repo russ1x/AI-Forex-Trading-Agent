@@ -169,6 +169,9 @@ class WatchlistScanWorker(QThread):
         from news.filter import news_allows_trade
         from config import settings
         try:
+            from desktop_app.core.market_universe import MT5_ONLY_SYMBOLS
+            if symbol in MT5_ONLY_SYMBOLS and symbol not in self.market_payloads:
+                return {"symbol":symbol,"error":"Broker-specific CFD symbol. Select MT5 · live and map the exact symbol from your broker."}
             snap=self.market_payloads.get(symbol) or fetch_market_data(symbol,self.timeframe)
             analysis=analyze_market(snap["frame"])
             flow=snap.get("order_flow") or self.order_flow.get(symbol)
@@ -1202,15 +1205,17 @@ class MainWindow(QMainWindow):
         if self.scan_worker and self.scan_worker.isRunning():return
         if not self.watchlist:
             QMessageBox.information(self,"Empty watchlist","Add at least one market before scanning."); return
-        timeframe=self.tf.currentText(); payloads={}
+        timeframe=self.tf.currentText(); payloads={}; symbols_to_scan=list(self.watchlist); self.scan_skipped_symbols=[]
         if self.data_source.currentText()=="MT5 · live":
             if not self.mt5_worker or not self.mt5_worker.isRunning():
                 self.scan_status.setText("Connect MT5 before scanning the live feed."); return
             missing=[s for s in self.watchlist if timeframe not in self.mt5_market_data.get(s,{})]
-            if missing:
-                self.scan_status.setText("Waiting for live MT5 candles: "+", ".join(missing[:5])); return
+            symbols_to_scan=[s for s in self.watchlist if s not in missing]
+            self.scan_skipped_symbols=missing
+            if not symbols_to_scan:
+                self.scan_status.setText("No mapped MT5 symbols have a ready candle snapshot. Check Connections → Broker symbol map."); return
             payloads={}
-            for symbol in self.watchlist:
+            for symbol in symbols_to_scan:
                 current=self.mt5_market_data[symbol][timeframe]
                 higher={}
                 for tf_name in ("1h","4h"):
@@ -1220,9 +1225,9 @@ class MainWindow(QMainWindow):
                     "timestamp":current["bars"][-1]["time"],"frame":self.mt5_frame(current["bars"]),"mtf":higher,
                     "order_flow":self.mt5_order_flow.get(symbol)}
         self.scan_button.setEnabled(False); self.scan_button.setText("Scanning…")
-        self.scan_status.setText(f"Scanning {len(self.watchlist)} symbols in parallel on {timeframe} data…")
+        self.scan_status.setText(f"Scanning {len(symbols_to_scan)} symbols in parallel on {timeframe} data…")
         scan_flow=self.mt5_order_flow if self.data_source.currentText()=="MT5 · live" else {}
-        self.scan_worker=WatchlistScanWorker(self.watchlist,timeframe,payloads,scan_flow)
+        self.scan_worker=WatchlistScanWorker(symbols_to_scan,timeframe,payloads,scan_flow)
         self.scan_worker.progress.connect(self.scan_progress)
         self.scan_worker.completed.connect(self.scan_complete)
         self.scan_worker.start()
@@ -1268,7 +1273,9 @@ class MainWindow(QMainWindow):
             color="#58d3a1" if result["action"]=="LONG" else "#f07883" if result["action"]=="SHORT" else "#e6bd71"
             action_item.setForeground(QColor(color))
         ranked_count=sum(1 for x in results if x.get("opportunity_rank") is not None)
-        self.scan_status.setText(f"Scan complete · {successful} analysed · {ranked_count} qualified candidates ranked · {blocked} held at WAIT · {failed} data errors. Scores are confluence points, not probabilities.")
+        skipped=getattr(self,"scan_skipped_symbols",[])
+        skipped_note=f" · {len(skipped)} symbols not mapped/ready in MT5" if skipped else ""
+        self.scan_status.setText(f"Scan complete · {successful} analysed · {ranked_count} qualified candidates ranked · {blocked} held at WAIT · {failed} data errors{skipped_note}. Scores are confluence points, not probabilities.")
         self.footer.setText("Watchlist scan complete. A directional bias is not an instruction to trade.")
 
     def add_market_row(self,symbol):

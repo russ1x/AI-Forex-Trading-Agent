@@ -20,6 +20,7 @@ MARKET_LABELS = {
     "US30":"Dow CFD (MT5)","BTC-USD":"Bitcoin","ETH-USD":"Ethereum","SOL-USD":"Solana",
 }
 SYMBOL_GROUP = {symbol: group for group, symbols in MARKET_GROUPS.items() for symbol in symbols}
+MT5_ONLY_SYMBOLS = {"XAUUSD", "XAGUSD", "USOIL", "UKOIL", "NAS100", "US500", "US30"}
 
 def symbols_for_group(group: str) -> list[str]:
     if group == "All markets":

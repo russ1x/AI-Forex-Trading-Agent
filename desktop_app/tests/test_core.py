@@ -327,3 +327,23 @@ def test_mt5_order_flow_reports_unavailable_without_classified_ticks():
     from analysis.order_flow import summarize_mt5_ticks
     flow = summarize_mt5_ticks([{"flags":2,"volume_real":0,"volume":10}])
     assert not flow["available"] and flow["delta"] is None
+
+
+def test_confluence_awards_order_flow_only_when_classified_flow_exists(monkeypatch):
+    from config import settings
+    from strategies.confluence import score_setup
+    base = {
+        "price": 110.0,
+        "ema_trend": "BULLISH",
+        "rsi": 35.0,
+        "structure": {"trend": "BULLISH"},
+        "ict": {"liquidity_sweep": "BULLISH"},
+        "profile": {"available": True, "poc": 100.0},
+    }
+    monkeypatch.setattr(settings, "MINIMUM_SIGNAL_SCORE", 70.0)
+    without_flow = score_setup({**base, "order_flow": {"available": False}})
+    with_flow = score_setup({**base, "order_flow": {"available": True, "imbalance": 0.4}})
+    assert without_flow["score"] == 90
+    assert with_flow["score"] == 100
+    assert not without_flow["order_flow_used"]
+    assert with_flow["order_flow_used"]

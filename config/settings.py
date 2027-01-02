@@ -39,9 +39,10 @@ YAHOO_PERIODS = {"15m": "60d", "1h": "730d", "4h": "730d", "1d": "max"}
 YAHOO_INTERVALS = {"15m": "15m", "1h": "60m", "4h": "60m", "1d": "1d"}
 
 MARKETS = {
-    "forex": ["EURUSD=X", "GBPUSD=X", "JPY=X"],  # JPY=X is USD/JPY on Yahoo Finance
-    "commodities": ["GC=F", "CL=F"],
-    "indices": ["ES=F", "NQ=F", "YM=F"],
+    "forex": ["EURUSD=X", "GBPUSD=X", "JPY=X", "AUDUSD=X", "NZDUSD=X", "CAD=X", "CHF=X"],
+    "metals": ["GC=F", "SI=F", "XAUUSD", "XAGUSD"],
+    "energy": ["CL=F", "BZ=F", "NG=F", "USOIL", "UKOIL"],
+    "indices": ["ES=F", "NQ=F", "YM=F", "RTY=F", "^NDX", "^GSPC", "^DJI", "^GDAXI", "NAS100", "US500", "US30"],
     "crypto": ["BTC-USD", "ETH-USD", "SOL-USD"],
 }
 
