@@ -297,10 +297,10 @@ def test_market_universe_groups_and_custom_symbols():
 def test_opportunity_ranking_only_ranks_unblocked_candidates():
     from desktop_app.core.market_universe import rank_opportunities
     results = [
-        {"symbol":"EURUSD=X","action":"LONG","score":82,"order_flow":{"available":False}},
-        {"symbol":"GC=F","action":"SHORT","score":91,"order_flow":{"available":True}},
+        {"symbol":"EURUSD=X","bias":"LONG","action":"LONG","score":82,"order_flow":{"available":False}},
+        {"symbol":"GC=F","bias":"SHORT","action":"SHORT","score":91,"order_flow":{"available":True}},
         {"symbol":"NQ=F","bias":"LONG","action":"WAIT","score":99,"order_flow":{"available":True}},
-        {"symbol":"BTC-USD","action":"LONG","score":65,"order_flow":{"available":False}},
+        {"symbol":"BTC-USD","bias":"LONG","action":"LONG","score":65,"order_flow":{"available":False}},
     ]
     ranked = rank_opportunities(results, minimum_score=70)
     assert ranked[0]["symbol"] == "GC=F" and ranked[0]["opportunity_rank"] == 1
