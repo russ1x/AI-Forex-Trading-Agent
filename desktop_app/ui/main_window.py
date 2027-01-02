@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QP
 from desktop_app.core.market_data import fetch_market_data,fetch_frame
 from desktop_app.core.risk import RiskProfile,evaluate_account,position_size
 from desktop_app.core.storage import Store
-from desktop_app.core.market_universe import MARKET_GROUPS, MARKET_LABELS, symbols_for_group, rank_opportunities
+from desktop_app.core.market_universe import MARKET_GROUPS, MARKET_LABELS, symbols_for_group, market_group, rank_opportunities
 from desktop_app.ui.chart import CandleChart,EquityCurve
 from desktop_app.ui.mt5_worker import MT5StreamWorker
 
