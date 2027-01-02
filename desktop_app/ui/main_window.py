@@ -106,8 +106,9 @@ QToolTip{background:#1a2a3c;color:#f1f6fc;border:1px solid #3c5878;padding:6px;b
 """
 
 DEFAULT_WATCHLIST=["EURUSD=X","GBPUSD=X","JPY=X","AUDUSD=X","NZDUSD=X","CAD=X","CHF=X","GC=F","SI=F","CL=F","BZ=F","NG=F","ES=F","NQ=F","YM=F","RTY=F","BTC-USD","ETH-USD","SOL-USD"]
-DEFAULT_MT5_SYMBOLS={"EURUSD=X":"EURUSD","GBPUSD=X":"GBPUSD","JPY=X":"USDJPY","GC=F":"XAUUSD",
-    "CL=F":"USOIL","ES=F":"US500","NQ=F":"NAS100","BTC-USD":"BTCUSD","ETH-USD":"ETHUSD","SOL-USD":"SOLUSD"}
+DEFAULT_MT5_SYMBOLS={"EURUSD=X":"EURUSD","GBPUSD=X":"GBPUSD","JPY=X":"USDJPY",
+    "XAUUSD":"XAUUSD","XAGUSD":"XAGUSD","USOIL":"USOIL","UKOIL":"UKOIL",
+    "NAS100":"NAS100","US500":"US500","US30":"US30","BTC-USD":"BTCUSD","ETH-USD":"ETHUSD","SOL-USD":"SOLUSD"}
 LABELS={"EURUSD=X":"EUR/USD","GBPUSD=X":"GBP/USD","JPY=X":"USD/JPY","GC=F":"Gold Futures","CL=F":"Crude Oil",
 "ES=F":"S&P 500 Futures","NQ=F":"Nasdaq Futures","YM=F":"Dow Futures","BTC-USD":"Bitcoin","ETH-USD":"Ethereum","SOL-USD":"Solana"}
 LABELS.update(MARKET_LABELS)
@@ -169,7 +170,10 @@ class WatchlistScanWorker(QThread):
         from config import settings
         try:
             snap=self.market_payloads.get(symbol) or fetch_market_data(symbol,self.timeframe)
-            analysis=analyze_market(snap["frame"]); setup=score_setup(analysis)
+            analysis=analyze_market(snap["frame"])
+            flow=snap.get("order_flow") or self.order_flow.get(symbol)
+            if flow is not None: analysis["order_flow"]=flow
+            setup=score_setup(analysis)
             bias=setup["direction"]; action=bias; reasons=list(setup["reasons"]); mtf="Not required"
             if bias in {"LONG","SHORT"} and settings.REQUIRE_MULTI_TIMEFRAME_CONFIRMATION:
                 try:
@@ -1270,7 +1274,7 @@ class MainWindow(QMainWindow):
     def add_market_row(self,symbol):
         row=self.market_table.rowCount(); self.market_table.insertRow(row)
         from config.instruments import get_instrument_spec
-        spec=get_instrument_spec(symbol); asset=spec.asset_class.title() if spec else "Custom"
+        spec=get_instrument_spec(symbol); asset=spec.asset_class.title() if spec else market_group(symbol)
         values=[symbol,LABELS.get(symbol,symbol),asset,"—","—","—","—","Not scanned"]
         for j,value in enumerate(values):self.market_table.setItem(row,j,QTableWidgetItem(str(value)))
 

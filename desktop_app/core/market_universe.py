@@ -5,7 +5,7 @@ MARKET_GROUPS = {
     "Forex": ["EURUSD=X", "GBPUSD=X", "JPY=X", "AUDUSD=X", "NZDUSD=X", "CAD=X", "CHF=X"],
     "Metals": ["GC=F", "SI=F", "XAUUSD", "XAGUSD"],
     "Energy": ["CL=F", "BZ=F", "NG=F", "USOIL", "UKOIL"],
-    "Indices": ["NQ=F", "ES=F", "YM=F", "RTY=F", "^NDX", "^GSPC", "^DJI", "^GDAXI"],
+    "Indices": ["NQ=F", "ES=F", "YM=F", "RTY=F", "^NDX", "^GSPC", "^DJI", "^GDAXI", "NAS100", "US500", "US30"],
     "Crypto": ["BTC-USD", "ETH-USD", "SOL-USD"],
 }
 MARKET_LABELS = {
@@ -16,7 +16,8 @@ MARKET_LABELS = {
     "USOIL":"WTI CFD (MT5)","UKOIL":"Brent CFD (MT5)","NQ=F":"E-mini Nasdaq-100",
     "ES=F":"E-mini S&P 500","YM=F":"E-mini Dow","RTY=F":"E-mini Russell 2000",
     "^NDX":"Nasdaq-100 index","^GSPC":"S&P 500 index","^DJI":"Dow Jones index",
-    "^GDAXI":"DAX index","BTC-USD":"Bitcoin","ETH-USD":"Ethereum","SOL-USD":"Solana",
+    "^GDAXI":"DAX index","NAS100":"Nasdaq-100 CFD (MT5)","US500":"S&P 500 CFD (MT5)",
+    "US30":"Dow CFD (MT5)","BTC-USD":"Bitcoin","ETH-USD":"Ethereum","SOL-USD":"Solana",
 }
 SYMBOL_GROUP = {symbol: group for group, symbols in MARKET_GROUPS.items() for symbol in symbols}
 

@@ -17,7 +17,8 @@ def summarize_mt5_ticks(ticks, buy_flag: int = 32, sell_flag: int = 64) -> dict:
     """Summarize MT5 records with explicit BUY/SELL trade flags only."""
     buy_volume = sell_volume = 0.0
     buy_count = sell_count = unknown_count = 0
-    for tick in ticks or ():
+    iterable = () if ticks is None else ticks
+    for tick in iterable:
         try:
             flags = int(_field(tick, "flags", 0))
             real_volume = float(_field(tick, "volume_real", 0) or 0)

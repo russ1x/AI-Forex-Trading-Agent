@@ -79,7 +79,7 @@ class MT5StreamWorker(QThread):
                                      if latest_ms else datetime.now(timezone.utc)-timedelta(seconds=60))
                             raw = mt5.copy_ticks_from(broker_symbol,start,200,mt5.COPY_TICKS_ALL)
                             history, seen = flow_history[symbol], flow_seen[symbol]
-                            for row in raw or ():
+                            for row in (() if raw is None else raw):
                                 try:
                                     key=(int(row["time_msc"]),int(row["flags"]),float(row["last"]),
                                          float(row["bid"]),float(row["ask"]),float(row["volume_real"]))

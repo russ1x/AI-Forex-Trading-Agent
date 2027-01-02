@@ -1,6 +1,6 @@
 # AI Trading Terminal — Desktop Workstation
 
-**Current desktop release: 0.4.0**
+**Current desktop release: 0.5.0**
 
 A PySide6 desktop research application integrated with this repository's market-data provider, analysis engine, confluence scoring, risk metadata and backtesting engine.
 
@@ -38,6 +38,9 @@ If your prop firm uses cTrader or its own platform rather than MT5, this connect
 - Refined dark terminal with a stronger visual hierarchy, elevated metric cards, clearer navigation, smooth page transitions and scroll-safe workspaces.
 - Interactive candlestick chart with a hover crosshair and OHLC/time details.
 - Optional Windows MetaTrader 5 bridge for live bid/ask quotes, current and higher-timeframe OHLC candles, account equity/balance/margin and broker/prop-firm open-position monitoring. Credentials are not written to the app database.
+- Curated multi-market universe with selectable Forex, Metals, Energy, Indices and Crypto groups; load an entire group into the scanner watchlist.
+- Candidate ranking shows only unblocked LONG/SHORT setups above the confluence threshold; rankings are points, not probabilities.
+- Optional MT5 classified trade-tick flow: buy/sell volume, delta and imbalance are included only when the broker feed exposes explicit BUY/SELL flags.
 - Parallel watchlist analysis and lazy page refreshes to reduce interface stalls and unnecessary table redraws.
 - Custom OHLC candlestick chart with EMA 20 and EMA 50 overlays.
 - Existing repository indicator, structure, ICT-style approximation and weighted confluence analysis.
@@ -61,7 +64,7 @@ For an installer, open `desktop_app/installer.iss` in Inno Setup after building 
 
 ## Important limitations
 
-MetaTrader 5 is the preferred live source when a supported MT5 terminal/account is connected. The MT5 link is currently read-only: it does not submit, modify or close broker orders. It supports prop-firm accounts only when the firm provides MT5 access; cTrader and proprietary platforms need separate adapters. Yahoo Finance remains a delayed-data fallback. Position refresh uses the most recent available candle for each open symbol; it cannot guarantee tick-by-tick stop monitoring or reconstruct every missed candle while the application was closed. No verified economic calendar, exchange-grade futures feed, global spot-FX order book, footprint, bid/ask delta or CVD adapter is connected.
+MetaTrader 5 is the preferred live source when a supported MT5 terminal/account is connected. The MT5 link is currently read-only: it does not submit, modify or close broker orders. It supports prop-firm accounts only when the firm provides MT5 access; cTrader and proprietary platforms need separate adapters. Yahoo Finance remains a delayed-data fallback. Position refresh uses the most recent available candle for each open symbol; it cannot guarantee tick-by-tick stop monitoring or reconstruct every missed candle while the application was closed. Yahoo candle data does not contain true bid/ask trade delta. MT5 order-flow metrics use only explicit MqlTick BUY/SELL trade flags and are a rolling classified-tick sample, not a full-session footprint or CVD. Many OTC FX/CFD symbols do not expose classified trade volume; for those instruments order flow correctly remains unavailable. A dedicated exchange feed with aggressor-side trades and market depth is required for full footprint, depth-of-market and session CVD. No verified economic calendar or consolidated global spot-FX order book is connected.
 
 Starter instrument specifications must be checked against the actual broker's contract terms. Paper P/L is gross and does not fully account for commissions, spread, financing, swaps, margin, liquidation, slippage, latency, roll effects or execution quality. The prop-style account page is configurable but is not a certified copy of any firm's rules.
 
