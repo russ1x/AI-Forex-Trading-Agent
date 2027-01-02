@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QP
 from desktop_app.core.market_data import fetch_market_data,fetch_frame
 from desktop_app.core.risk import RiskProfile,evaluate_account,position_size
 from desktop_app.core.storage import Store
+from desktop_app.core.market_universe import MARKET_GROUPS, MARKET_LABELS, symbols_for_group, rank_opportunities
 from desktop_app.ui.chart import CandleChart,EquityCurve
 from desktop_app.ui.mt5_worker import MT5StreamWorker
 
@@ -104,11 +105,12 @@ QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0}
 QToolTip{background:#1a2a3c;color:#f1f6fc;border:1px solid #3c5878;padding:6px;border-radius:5px}
 """
 
-DEFAULT_WATCHLIST=["EURUSD=X","GBPUSD=X","JPY=X","GC=F","CL=F","ES=F","NQ=F","BTC-USD","ETH-USD","SOL-USD"]
+DEFAULT_WATCHLIST=["EURUSD=X","GBPUSD=X","JPY=X","AUDUSD=X","NZDUSD=X","CAD=X","CHF=X","GC=F","SI=F","CL=F","BZ=F","NG=F","ES=F","NQ=F","YM=F","RTY=F","BTC-USD","ETH-USD","SOL-USD"]
 DEFAULT_MT5_SYMBOLS={"EURUSD=X":"EURUSD","GBPUSD=X":"GBPUSD","JPY=X":"USDJPY","GC=F":"XAUUSD",
     "CL=F":"USOIL","ES=F":"US500","NQ=F":"NAS100","BTC-USD":"BTCUSD","ETH-USD":"ETHUSD","SOL-USD":"SOLUSD"}
 LABELS={"EURUSD=X":"EUR/USD","GBPUSD=X":"GBP/USD","JPY=X":"USD/JPY","GC=F":"Gold Futures","CL=F":"Crude Oil",
 "ES=F":"S&P 500 Futures","NQ=F":"Nasdaq Futures","YM=F":"Dow Futures","BTC-USD":"Bitcoin","ETH-USD":"Ethereum","SOL-USD":"Solana"}
+LABELS.update(MARKET_LABELS)
 
 class MarketWorker(QThread):
     completed=Signal(object,object)
@@ -122,7 +124,9 @@ class MarketWorker(QThread):
             from news.filter import news_allows_trade
             from config import settings
             snap=self.market_payload if self.market_payload is not None else fetch_market_data(self.symbol,self.timeframe)
-            analysis=analyze_market(snap["frame"]); setup=score_setup(analysis)
+            analysis=analyze_market(snap["frame"])
+            if snap.get("order_flow") is not None: analysis["order_flow"]=snap["order_flow"]
+            setup=score_setup(analysis)
             bias=setup["direction"]; action=bias; reasons=list(setup["reasons"]); mtf="Not required"
             if bias in {"LONG","SHORT"} and settings.REQUIRE_MULTI_TIMEFRAME_CONFIRMATION:
                 try:
@@ -146,15 +150,16 @@ class MarketWorker(QThread):
             if not news_ok: action="WAIT"; reasons.append(news_reason)
             self.completed.emit({"symbol":self.symbol,"timeframe":self.timeframe,"bars":snap["bars"],
                 "timestamp":snap["timestamp"],"frame":snap["frame"],"analysis":analysis,"setup":setup,
-                "bias":bias,"action":action,"reasons":reasons,"mtf":mtf,"news":status.message},None)
+                "bias":bias,"action":action,"reasons":reasons,"mtf":mtf,"news":status.message,
+                "order_flow":analysis.get("order_flow",{})},None)
         except Exception as exc:self.completed.emit(None,str(exc))
 
 class WatchlistScanWorker(QThread):
     progress=Signal(int,int,str)
     completed=Signal(object)
-    def __init__(self,symbols,timeframe="15m",market_payloads=None):
+    def __init__(self,symbols,timeframe="15m",market_payloads=None,order_flow=None):
         super().__init__(); self.symbols=list(symbols); self.timeframe=timeframe
-        self.market_payloads=dict(market_payloads or {})
+        self.market_payloads=dict(market_payloads or {}); self.order_flow=dict(order_flow or {})
 
     def scan_one(self,symbol):
         from analysis.engine import analyze_market
@@ -190,7 +195,8 @@ class WatchlistScanWorker(QThread):
                 action="WAIT"; reasons.append(news_reason)
             return {"symbol":symbol,"price":analysis["price"],"rsi":analysis["rsi"],
                 "score":setup["score"],"bias":bias,"action":action,"timestamp":snap["timestamp"],
-                "mtf":mtf,"news":news.message,"reason":"\n".join(reasons),"error":None}
+                "mtf":mtf,"news":news.message,"reason":"\n".join(reasons),
+                "order_flow":analysis.get("order_flow",{}),"error":None}
         except Exception as exc:
             return {"symbol":symbol,"error":str(exc)}
 
@@ -286,7 +292,7 @@ class MainWindow(QMainWindow):
         self.watchlist=self.store.get_setting("watchlist",DEFAULT_WATCHLIST)
         if not isinstance(self.watchlist,list): self.watchlist=list(DEFAULT_WATCHLIST)
         self.snapshot=None; self.analysis=None; self.setup=None; self.worker=None; self.bt_worker=None; self.scan_worker=None; self.position_worker=None
-        self.mt5_worker=None; self.mt5_account=None; self.mt5_quotes={}; self.mt5_market_data={}
+        self.mt5_worker=None; self.mt5_account=None; self.mt5_quotes={}; self.mt5_market_data={}; self.mt5_order_flow={}
         self.mt5_credentials=None; self.mt5_symbol_map={}
         self.initialize_day(); self.build_ui(); self.refresh_all(); self.refresh_challenge()
 
@@ -618,6 +624,7 @@ class MainWindow(QMainWindow):
         self.mt5_worker.connected.connect(self.mt5_connected)
         self.mt5_worker.quotes.connect(self.mt5_quotes_received)
         self.mt5_worker.bars.connect(self.mt5_bars_received)
+        self.mt5_worker.order_flow.connect(self.mt5_order_flow_received)
         self.mt5_worker.account.connect(self.mt5_account_received)
         self.mt5_worker.failed.connect(self.mt5_error)
         self.mt5_worker.disconnected.connect(self.mt5_disconnected)
@@ -657,6 +664,9 @@ class MainWindow(QMainWindow):
                 last["close"]=q["mid"]; last["high"]=max(last["high"],q["mid"]); last["low"]=min(last["low"],q["mid"])
             if getattr(self,"chart_symbol",None)==symbol and self.chart.bars:
                 self.chart.set_live_price(q["mid"])
+
+    def mt5_order_flow_received(self,batch):
+        self.mt5_order_flow.update(batch)
 
     def mt5_bars_received(self,payload):
         symbol=payload["symbol"]; bars=payload["bars"]
