@@ -1240,7 +1240,7 @@ class MainWindow(QMainWindow):
         successful=0; blocked=0; failed=0
         results=rank_opportunities(results,minimum_score=70)
         row_by_symbol={self.market_table.item(i,0).text():i for i in range(self.market_table.rowCount())}
-        for result:
+        for result in results:
             row=row_by_symbol.get(result["symbol"])
             if row is None:continue
             if result.get("error"):
