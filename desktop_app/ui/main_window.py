@@ -406,6 +406,7 @@ class MainWindow(QMainWindow):
         self.bias=QLabel("WAITING FOR DATA"); self.bias.setStyleSheet("font-size:19px;font-weight:750;color:#e7c36d"); sg.addWidget(self.bias)
         self.score=QLabel("Confluence: —"); self.score.setObjectName("Muted"); sg.addWidget(self.score)
         self.mtf=QLabel("Higher timeframe: —"); self.mtf.setObjectName("Muted"); sg.addWidget(self.mtf)
+        self.flow_label=QLabel("ORDER FLOW · Waiting for a classified trade-tick feed"); self.flow_label.setObjectName("Muted"); self.flow_label.setWordWrap(True); sg.addWidget(self.flow_label)
         self.reasons=QLabel("Fetch a market to view the existing analysis engine's evidence and safety gates.")
         self.reasons.setWordWrap(True); self.reasons.setMinimumHeight(140); self.reasons.setStyleSheet("color:#b6c3d7"); sg.addWidget(self.reasons)
         self.news=QLabel("News gate: not checked"); self.news.setWordWrap(True); self.news.setStyleSheet("color:#e6bd71;font-size:11px"); sg.addWidget(self.news)
@@ -441,16 +442,19 @@ class MainWindow(QMainWindow):
         rem=QPushButton("Remove"); rem.clicked.connect(self.remove_watch)
         buttons.addWidget(add); buttons.addWidget(rem); lv.addLayout(buttons); h.addWidget(left,1)
         right,rv=self.panel("Market scanner","Parallel background analysis. Select MT5 Live for connected terminal candles; Yahoo remains the fallback history source.")
-        self.market_table=self.table(["Symbol","Description","Asset","Last price","RSI 14","Points","Bias","Action"])
+        self.market_table=self.table(["Symbol","Description","Asset","Last price","RSI 14","Points","Bias","Action","Order flow","Rank"])
         for symbol in self.watchlist:self.add_market_row(symbol)
         rv.addWidget(self.market_table,1)
         controls=QHBoxLayout()
+        self.universe_combo=QComboBox(); self.universe_combo.addItems(["All markets"]+list(MARKET_GROUPS))
+        load_group=QPushButton("Load market group"); load_group.clicked.connect(self.load_market_group)
+        lv.addWidget(QLabel("Add a complete market universe")); lv.addWidget(self.universe_combo); lv.addWidget(load_group)
         self.scan_button=QPushButton("Scan watchlist"); self.scan_button.setObjectName("Primary"); self.scan_button.clicked.connect(self.scan_watchlist)
         analyse=QPushButton("Analyse selected"); analyse.clicked.connect(self.analyse_selected)
         controls.addWidget(self.scan_button); controls.addStretch(); controls.addWidget(analyse); rv.addLayout(controls)
         self.scan_status=QLabel("No scan run yet. Parallel background scanning keeps the interface responsive.")
         self.scan_status.setObjectName("Muted"); self.scan_status.setWordWrap(True); rv.addWidget(self.scan_status)
-        note=QLabel("Yahoo data can be delayed or rate-limited. LONG/SHORT are directional biases; ACTION remains WAIT when higher-timeframe or news safety gates block entry.")
+        note=QLabel("Yahoo candles do not provide true bid/ask delta. Order flow is scored only when MT5 supplies classified BUY/SELL trade ticks. XAUUSD/XAGUSD and broker CFDs require exact broker symbols in Connections; futures and CFDs have different contract sizes.")
         note.setWordWrap(True); note.setObjectName("Muted"); rv.addWidget(note)
         h.addWidget(right,3); return page
 
@@ -851,7 +855,8 @@ class MainWindow(QMainWindow):
                 higher_payload=self.mt5_market_data.get(symbol,{}).get(tf_name)
                 if higher_payload:higher[tf_name]=self.mt5_frame(higher_payload["bars"])
             payload={"symbol":symbol,"timeframe":timeframe,"bars":payload["bars"],
-                "timestamp":payload["bars"][-1]["time"],"frame":self.mt5_frame(payload["bars"]),"mtf":higher}
+                "timestamp":payload["bars"][-1]["time"],"frame":self.mt5_frame(payload["bars"]),"mtf":higher,
+                "order_flow":self.mt5_order_flow.get(symbol)}
         self.fetch_button.setEnabled(False); self.fetch_button.setText("Analysing…")
         self.data_status.setText("Running analysis and safety checks in background…")
         self.worker=MarketWorker(symbol,timeframe,payload)
@@ -882,6 +887,11 @@ class MainWindow(QMainWindow):
         self.bias.setText(f"BIAS: {bias}    ·    ACTION: {action}"); self.bias.setStyleSheet(f"font-size:18px;font-weight:750;color:{color}")
         self.score.setText(f"Confluence {result['setup']['score']:.0f}/100 · Bull {result['setup']['bullish_points']:.0f} · Bear {result['setup']['bearish_points']:.0f}")
         self.mtf.setText("Higher timeframe: "+result["mtf"])
+        flow=a.get("order_flow",{})
+        if flow.get("available"):
+            self.flow_label.setText("ORDER FLOW · Buy {:.2f} · Sell {:.2f} · Delta {:+.2f} · Imbalance {:+.0%}".format(flow["buy_volume"],flow["sell_volume"],flow["delta"],flow["imbalance"]))
+        else:
+            self.flow_label.setText("ORDER FLOW · Unavailable · "+flow.get("reason","No classified trade ticks."))
         self.reasons.setText("\n".join("• "+x for x in result["reasons"]))
         self.news.setText("NEWS GATE: "+result["news"])
         rate=self.quote_rate(result["symbol"],a["price"])
@@ -1203,10 +1213,12 @@ class MainWindow(QMainWindow):
                     higher_payload=self.mt5_market_data.get(symbol,{}).get(tf_name)
                     if higher_payload:higher[tf_name]=self.mt5_frame(higher_payload["bars"])
                 payloads[symbol]={"symbol":symbol,"timeframe":timeframe,"bars":current["bars"],
-                    "timestamp":current["bars"][-1]["time"],"frame":self.mt5_frame(current["bars"]),"mtf":higher}
+                    "timestamp":current["bars"][-1]["time"],"frame":self.mt5_frame(current["bars"]),"mtf":higher,
+                    "order_flow":self.mt5_order_flow.get(symbol)}
         self.scan_button.setEnabled(False); self.scan_button.setText("Scanning…")
         self.scan_status.setText(f"Scanning {len(self.watchlist)} symbols in parallel on {timeframe} data…")
-        self.scan_worker=WatchlistScanWorker(self.watchlist,timeframe,payloads)
+        scan_flow=self.mt5_order_flow if self.data_source.currentText()=="MT5 · live" else {}
+        self.scan_worker=WatchlistScanWorker(self.watchlist,timeframe,payloads,scan_flow)
         self.scan_worker.progress.connect(self.scan_progress)
         self.scan_worker.completed.connect(self.scan_complete)
         self.scan_worker.start()
@@ -1217,8 +1229,9 @@ class MainWindow(QMainWindow):
     def scan_complete(self,results):
         self.scan_button.setEnabled(True); self.scan_button.setText("Scan watchlist")
         successful=0; blocked=0; failed=0
+        results=rank_opportunities(results,minimum_score=70)
         row_by_symbol={self.market_table.item(i,0).text():i for i in range(self.market_table.rowCount())}
-        for result in results:
+        for result:
             row=row_by_symbol.get(result["symbol"])
             if row is None:continue
             if result.get("error"):
@@ -1226,6 +1239,8 @@ class MainWindow(QMainWindow):
                 self.market_table.setItem(row,7,QTableWidgetItem("Error"))
                 self.market_table.item(row,7).setToolTip(result["error"])
                 self.market_table.item(row,7).setForeground(QColor("#e6bd71"))
+                self.market_table.setItem(row,8,QTableWidgetItem("Unavailable"))
+                self.market_table.setItem(row,9,QTableWidgetItem("—"))
                 continue
             successful+=1
             if result["action"]=="WAIT":blocked+=1
@@ -1235,9 +1250,21 @@ class MainWindow(QMainWindow):
                 self.market_table.setItem(row,column,QTableWidgetItem(value))
             action_item=self.market_table.item(row,7)
             action_item.setToolTip("Higher-timeframe: "+result["mtf"]+"\nNews: "+result["news"]+"\n\n"+result["reason"])
+            flow=result.get("order_flow",{})
+            if flow.get("available"):
+                flow_text="Δ {:+.2f} · {:+.0%}".format(float(flow.get("delta",0)),float(flow.get("imbalance",0)))
+            else:
+                flow_text="Unavailable"
+            flow_item=QTableWidgetItem(flow_text); flow_item.setToolTip(flow.get("reason","No classified trade flow."))
+            self.market_table.setItem(row,8,flow_item)
+            rank=result.get("opportunity_rank")
+            rank_item=QTableWidgetItem("#"+str(rank) if rank is not None else "—")
+            rank_item.setToolTip(result.get("rank_status","Not qualified / blocked"))
+            self.market_table.setItem(row,9,rank_item)
             color="#58d3a1" if result["action"]=="LONG" else "#f07883" if result["action"]=="SHORT" else "#e6bd71"
             action_item.setForeground(QColor(color))
-        self.scan_status.setText(f"Scan complete · {successful} analysed · {blocked} held at WAIT by signal/safety rules · {failed} data errors. Hover an Action cell for detailed reasoning.")
+        ranked_count=sum(1 for x in results if x.get("opportunity_rank") is not None)
+        self.scan_status.setText(f"Scan complete · {successful} analysed · {ranked_count} qualified candidates ranked · {blocked} held at WAIT · {failed} data errors. Scores are confluence points, not probabilities.")
         self.footer.setText("Watchlist scan complete. A directional bias is not an instruction to trade.")
 
     def add_market_row(self,symbol):
@@ -1246,6 +1273,21 @@ class MainWindow(QMainWindow):
         spec=get_instrument_spec(symbol); asset=spec.asset_class.title() if spec else "Custom"
         values=[symbol,LABELS.get(symbol,symbol),asset,"—","—","—","—","Not scanned"]
         for j,value in enumerate(values):self.market_table.setItem(row,j,QTableWidgetItem(str(value)))
+
+    def load_market_group(self):
+        group=self.universe_combo.currentText()
+        try:
+            symbols=symbols_for_group(group)
+        except ValueError as exc:
+            QMessageBox.warning(self,"Unknown market group",str(exc)); return
+        added=0
+        for symbol in symbols:
+            if symbol in self.watchlist: continue
+            self.watchlist.append(symbol)
+            self.watch.addItem(f"{LABELS.get(symbol,symbol)} · {symbol}")
+            self.add_market_row(symbol); self.symbol.addItem(symbol); added+=1
+        self.store.set_setting("watchlist",self.watchlist)
+        self.scan_status.setText(f"Loaded {added} new symbols from {group}. Set the correct feed and broker symbol mapping before scanning.")
 
     def add_watch(self):
         symbol=self.symbol_entry.text().strip().upper()
