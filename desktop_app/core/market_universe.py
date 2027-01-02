@@ -33,25 +33,29 @@ def market_group(symbol: str) -> str:
     return SYMBOL_GROUP.get(symbol, "Custom")
 
 def rank_opportunities(results, minimum_score: float = 70.0) -> list[dict]:
-    """Rank only unblocked LONG/SHORT candidates; scores are confluence points."""
+    """Rank directional setups, while distinguishing blocked from ready entries."""
     ranked = [dict(item) for item in results]
     candidates = [
         item for item in ranked
-        if not item.get("error") and item.get("action") in {"LONG", "SHORT"}
+        if not item.get("error") and item.get("bias") in {"LONG", "SHORT"}
         and float(item.get("score", 0)) >= float(minimum_score)
     ]
     candidates.sort(key=lambda item: (
+        item.get("action") == item.get("bias"),
         float(item.get("score", 0)),
-        bool(item.get("order_flow", {}).get("available")),
+        bool((item.get("order_flow") or {}).get("available")),
         item.get("symbol", ""),
     ), reverse=True)
     ranks = {item["symbol"]: index for index, item in enumerate(candidates, start=1)}
     for item in ranked:
-        item["opportunity_rank"] = ranks.get(item.get("symbol"))
-        item["rank_status"] = (
-            f"Candidate #{item['opportunity_rank']}" if item["opportunity_rank"] is not None
-            else "Not qualified / blocked"
-        )
+        rank = ranks.get(item.get("symbol"))
+        item["opportunity_rank"] = rank
+        if rank is None:
+            item["rank_status"] = "No directional setup above threshold"
+        elif item.get("action") == item.get("bias"):
+            item["rank_status"] = f"Candidate #{rank} · passed current safety gates"
+        else:
+            item["rank_status"] = f"Potential #{rank} · held at WAIT by a safety gate; inspect reasons"
     return sorted(ranked, key=lambda item: (
         item.get("opportunity_rank") is None,
         item.get("opportunity_rank") or 9999,

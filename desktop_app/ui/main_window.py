@@ -1273,9 +1273,10 @@ class MainWindow(QMainWindow):
             color="#58d3a1" if result["action"]=="LONG" else "#f07883" if result["action"]=="SHORT" else "#e6bd71"
             action_item.setForeground(QColor(color))
         ranked_count=sum(1 for x in results if x.get("opportunity_rank") is not None)
+        ready_count=sum(1 for x in results if x.get("opportunity_rank") is not None and x.get("action")==x.get("bias"))
         skipped=getattr(self,"scan_skipped_symbols",[])
         skipped_note=f" · {len(skipped)} symbols not mapped/ready in MT5" if skipped else ""
-        self.scan_status.setText(f"Scan complete · {successful} analysed · {ranked_count} qualified candidates ranked · {blocked} held at WAIT · {failed} data errors{skipped_note}. Scores are confluence points, not probabilities.")
+        self.scan_status.setText(f"Scan complete · {successful} analysed · {ranked_count} potential setups ranked · {ready_count} passed current safety gates · {blocked} held at WAIT · {failed} data errors{skipped_note}. Scores are confluence points, not probabilities.")
         self.footer.setText("Watchlist scan complete. A directional bias is not an instruction to trade.")
 
     def add_market_row(self,symbol):

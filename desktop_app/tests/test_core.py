@@ -299,13 +299,16 @@ def test_opportunity_ranking_only_ranks_unblocked_candidates():
     results = [
         {"symbol":"EURUSD=X","action":"LONG","score":82,"order_flow":{"available":False}},
         {"symbol":"GC=F","action":"SHORT","score":91,"order_flow":{"available":True}},
-        {"symbol":"NQ=F","action":"WAIT","score":99,"order_flow":{"available":True}},
+        {"symbol":"NQ=F","bias":"LONG","action":"WAIT","score":99,"order_flow":{"available":True}},
         {"symbol":"BTC-USD","action":"LONG","score":65,"order_flow":{"available":False}},
     ]
     ranked = rank_opportunities(results, minimum_score=70)
     assert ranked[0]["symbol"] == "GC=F" and ranked[0]["opportunity_rank"] == 1
     assert ranked[1]["symbol"] == "EURUSD=X" and ranked[1]["opportunity_rank"] == 2
-    assert all(item["opportunity_rank"] is None for item in ranked[2:])
+    blocked = next(item for item in ranked if item["symbol"] == "NQ=F")
+    assert blocked["opportunity_rank"] == 3
+    assert "held at WAIT" in blocked["rank_status"]
+    assert next(item for item in ranked if item["symbol"] == "BTC-USD")["opportunity_rank"] is None
 
 
 def test_mt5_order_flow_uses_only_explicit_trade_flags():
